@@ -17,6 +17,7 @@ import { OcrPool, pickLanguage } from './ocr.js';
 import { tidy } from './postprocess.js';
 import { render, formatTimestamp } from './srt.js';
 import { makeZip } from './zip.js';
+import { planTrim, writeTrimmed } from './mkvTrim.js';
 import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from './label.js';
 import {
   canPickFolder, loadFolder, rememberFolder, forgetFolder,
@@ -54,6 +55,7 @@ const ui = {
   saveDirName: document.getElementById('saveDirName'),
   pickDir: document.getElementById('pickDir'),
   clearDir: document.getElementById('clearDir'),
+  trim: document.getElementById('trim'),
 };
 
 /** 그림 자막 인식 설정. 측정해 보면 자료에 따라 최선이 달라 고를 수 있게 했다. */
@@ -88,6 +90,8 @@ const state = {
   results: [],
   // 골라 둔 저장 폴더(File System Access). 없으면 브라우저에 맡긴다.
   saveDir: null,
+  // 자막을 빼는 동안 멈추라는 표시.
+  stopTrim: false,
   languageNotice: null,
 };
 
@@ -244,8 +248,22 @@ function selectableTracks() {
   return state.tracks.filter(isSupported);
 }
 
+/**
+ * '영상에서 빼기' 를 보여 줄 수 있는 파일인가.
+ *
+ * MKV/WebM 만 다룬다. 그리고 수십 기가바이트짜리 영상을 새로 써야 하므로 저장
+ * 위치를 고를 수 있는 브라우저여야 한다 — 메모리에 들고 있을 수가 없다.
+ */
+function canTrim() {
+  return state.container === 'mkv' && typeof globalThis.showSaveFilePicker === 'function';
+}
+
 function updateTrackCount() {
   const total = selectableTracks().length;
+  if (ui.trim) {
+    ui.trim.hidden = !canTrim() || !total;
+    ui.trim.disabled = state.busy || state.selected.size === 0;
+  }
   ui.trackCount.textContent = total
     ? `${total}개 중 ${state.selected.size}개 선택`
     : '';
@@ -653,6 +671,75 @@ async function extractSelected() {
   }
 }
 
+/**
+ * 고른 자막을 영상에서 빼서 새 파일로 저장한다.
+ *
+ * 덩어리를 다시 엮지 않고, 빼는 바이트만 같은 길이의 Void 로 덮는다(mkvTrim.js).
+ * 그래서 다시 계산할 것이 없고, 결과는 원본과 **크기가 같다** — 자막은 영화
+ * 한 편에서 수십 메가바이트 안쪽이라 어차피 줄어들 것도 없다.
+ */
+async function trimSelected() {
+  if (!state.file || state.busy || !canTrim()) return;
+
+  const chosen = state.tracks.filter(
+    (track) => state.selected.has(track.subtitleIndex) && track.trackNumber,
+  );
+  if (!chosen.length) return;
+
+  // 저장 위치를 먼저 묻는다. 큰 파일을 새로 쓰는 일이라 사용자가 자리를 정하고
+  // 시작하는 게 맞고, 이 창 자체가 '정말 할 것인가' 를 겸한다.
+  const base = state.file.name.replace(/\.[^.]+$/, '');
+  let handle;
+  try {
+    handle = await globalThis.showSaveFilePicker({
+      suggestedName: `${base}.subs-removed${state.file.name.slice(state.file.name.lastIndexOf('.'))}`,
+      types: [{ description: 'Matroska 영상', accept: { 'video/x-matroska': ['.mkv', '.webm'] } }],
+    });
+  } catch (error) {
+    if (error?.name !== 'AbortError') say(`저장할 곳을 정하지 못했습니다: ${error.message}`, true);
+    return;
+  }
+
+  setBusy(true);
+  state.stopTrim = false;
+  ui.trim.disabled = false;
+  ui.trim.textContent = '멈추기';
+  let writable = null;
+
+  try {
+    say(`자막 ${chosen.length}개를 뺄 자리를 찾는 중…`);
+    showWork('자리 찾는 중…');
+    const plan = await planTrim(
+      state.file,
+      chosen.map((track) => track.trackNumber),
+      (done, total) => showProgress(total ? done / total : null),
+    );
+
+    writable = await handle.createWritable();
+    say(`영상을 새로 쓰는 중… (${plan.patches.length}군데를 비웁니다)`);
+    showWork('쓰는 중…');
+    await writeTrimmed(state.file, plan, writable, {
+      onProgress: (done, total) => showProgress(total ? done / total : null),
+      shouldStop: () => state.stopTrim,
+    });
+    await writable.close();
+    writable = null;
+
+    const names = chosen.map((track) => languageName(track.language)).join(', ');
+    say(`'${handle.name}' 에 저장했습니다 — ${names} 자막을 뺐습니다.`);
+    sayInBar(`'${handle.name}' 저장함`);
+  } catch (error) {
+    // 멈췄거나 실패했으면 쓰다 만 파일을 남기지 않는다.
+    await writable?.abort?.().catch(() => {});
+    if (error?.name === 'AbortError') say('멈췄습니다. 만들던 파일은 지웠습니다.');
+    else say(`자막을 빼지 못했습니다: ${error.message}`, true);
+  } finally {
+    showProgress(null);
+    ui.trim.textContent = '빼기';
+    setBusy(false);
+  }
+}
+
 async function readStandaloneSup(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   return decodeSupFile(bytes);
@@ -743,6 +830,12 @@ ui.selectNone.addEventListener('click', () => setAllTracks(false));
 ui.resultAll.addEventListener('click', () => setAllResults(true));
 ui.resultNone.addEventListener('click', () => setAllResults(false));
 ui.downloadZip.addEventListener('click', downloadChosen);
+
+ui.trim.addEventListener('click', () => {
+  // 돌아가는 중에는 같은 단추가 '멈추기' 가 된다.
+  if (state.busy) state.stopTrim = true;
+  else trimSelected();
+});
 
 ui.pickDir.addEventListener('click', async () => {
   try {

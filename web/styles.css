@@ -345,3 +345,15 @@ button:disabled { opacity: 0.5; cursor: default; }
 }
 .track-given::before { content: '“'; }
 .track-given::after { content: '”'; }
+
+/* 영상에서 빼기 — 추출 옆의 곁들이 단추. 좁은 화면에서 자리를 많이 뺏지 않게 한다. */
+.actionbar #trim { flex: none; padding: 13px 14px; white-space: nowrap; }
+
+/* 가장 좁은 폰(360픽셀)에서는 '빼기' 까지 한 줄에 들어가지 않아 단추 글씨가
+ * 두 줄로 접힌다. 글자와 여백을 조금씩 줄여 한 줄을 지킨다. */
+@media (max-width: 380px) {
+  .actionbar-row { gap: 8px; }
+  .actionbar .count { font-size: 0.8rem; }
+  .actionbar .primary { padding: 13px 10px; }
+  .actionbar #trim { padding: 13px 10px; }
+}

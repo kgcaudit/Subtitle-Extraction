@@ -77,7 +77,7 @@ const SCAN_CHUNK_SIZE = 1 << 20;
 /** 클러스터 앞머리에서 시각을 찾을 때 여기까지만 본다. */
 const CLUSTER_HEAD_LIMIT = 4 << 10;
 
-function readVint(bytes, position, keepMarker) {
+export function readVint(bytes, position, keepMarker) {
   const first = bytes[position];
   if (first === undefined || first === 0) return null;
   let length = 1;
@@ -91,7 +91,7 @@ function readVint(bytes, position, keepMarker) {
   return { value, length, unknown: !keepMarker && value === Math.pow(2, 7 * length) - 1 };
 }
 
-async function readElementHeader(reader, offset) {
+export async function readElementHeader(reader, offset) {
   const head = await reader.ensure(offset, 12);
   if (head.length < 2) return null;
   const id = readVint(head, 0, true);
@@ -105,7 +105,7 @@ async function readElementHeader(reader, offset) {
   };
 }
 
-function readUint(bytes) {
+export function readUint(bytes) {
   let value = 0;
   for (const byte of bytes) value = value * 256 + byte;
   return value;

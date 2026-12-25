@@ -759,3 +759,70 @@ test('트랙 목록이 우리말 언어 이름과 자막 종류를 보여 준다
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
   });
 });
+
+/** 저장할 곳을 고르는 창을 흉내 낸다. 브라우저가 진짜로 만들어 주는 손잡이를 쓴다. */
+const FAKE_SAVE_PICKER = `
+  window.showSaveFilePicker = async ({ suggestedName }) => {
+    window.__savedAs = suggestedName;
+    const root = await navigator.storage.getDirectory();
+    return root.getFileHandle('trimmed.mkv', { create: true });
+  };
+`;
+
+/**
+ * 영상에서 자막을 빼기.
+ *
+ * 쓰는 길은 브라우저가 진짜로 만들어 주는 FileSystemWritableFileStream 이다 —
+ * 우리가 흉내 낸 것이 아니라서, 우리 쪽 이해가 틀렸으면 여기서 드러난다.
+ */
+test('고른 자막을 영상에서 빼고, 나머지는 그대로 남는다', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('many.mkv'));
+    await page.waitForFunction(
+      () => document.querySelectorAll('#tracks .track').length === 8,
+      { timeout: 30000 },
+    );
+
+    // MKV 이고 저장 위치를 고를 수 있으므로 단추가 보여야 한다.
+    assert.ok(await page.isVisible('#trim'), 'MKV 인데 빼기 단추가 없습니다');
+    assert.ok(await page.isDisabled('#trim'), '고른 게 없으면 눌리지 않아야 합니다');
+
+    await page.click('#langChips button[data-lang="JPN"]');
+    assert.ok(!(await page.isDisabled('#trim')));
+    await page.click('#trim');
+    await page.waitForFunction(
+      () => document.getElementById('status').textContent.includes('저장했습니다'),
+      { timeout: 120000 },
+    );
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+    assert.match(await page.evaluate(() => window.__savedAs), /\.subs-removed\.mkv$/);
+
+    // 브라우저가 실제로 쓴 파일을 다시 읽어 본다.
+    const checked = await page.evaluate(async () => {
+      const { listSubtitleTracks } = await import('./src/mkv.js');
+      const root = await navigator.storage.getDirectory();
+      const file = await (await root.getFileHandle('trimmed.mkv')).getFile();
+      const { tracks } = await listSubtitleTracks(file);
+      return { size: file.size, languages: tracks.map((track) => track.language) };
+    });
+    const source = readFileSync(fixture('many.mkv'));
+    assert.equal(checked.size, source.length, '크기가 달라지면 이 방식의 전제가 깨진 것입니다');
+    assert.deepEqual(checked.languages, ['eng', 'kor', 'fra', 'deu', 'spa', 'chi', 'und']);
+  }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
+});
+
+test('MKV 가 아니면 빼기 단추를 보여 주지 않는다', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  // MP4 는 구조가 전혀 달라 이 방식이 통하지 않는다. 못 하는 일을 단추로 내놓지 않는다.
+  await withPage(async (page) => {
+    await page.setInputFiles('#file', fixture('sample.mp4'));
+    await page.waitForFunction(
+      () => document.querySelectorAll('#tracks .track').length === 2,
+      { timeout: 30000 },
+    );
+    assert.ok(await page.isHidden('#trim'));
+  }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
+});
