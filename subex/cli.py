@@ -12,6 +12,7 @@ from subex import __version__
 from subex.extract import ExtractOptions, extract_text_tracks, extract_track
 from subex.ffmpeg import FFmpegError, ToolMissing, which
 from subex.probe import SubtitleTrack, probe_subtitles
+from subex.remove import default_target, plan_removal, remove_tracks
 from subex.srt import write_srt
 
 
@@ -27,10 +28,16 @@ def build_parser() -> argparse.ArgumentParser:
             "  subex movie.mkv --list             어떤 자막이 들어 있는지만 확인\n"
             "  subex movie.mkv -t 1 -o ko.srt     2번째 자막만 지정한 이름으로\n"
             "  subex *.mkv --lang kor             한국어 트랙만 일괄 추출\n"
+            "  subex movie.mkv --remove -t 3      3번 자막을 뺀 새 영상\n"
+            "  subex movie.mkv --remove --lang eng  영어 자막을 모두 뺀 새 영상\n"
         ),
     )
     parser.add_argument("inputs", nargs="+", metavar="INPUT", help="영상 파일 (mkv, mp4, avi, ts, .sup, .idx ...)")
     parser.add_argument("--list", action="store_true", help="자막 트랙 목록만 보여주고 끝낸다")
+    parser.add_argument("--remove", action="store_true",
+                        help="SRT 로 뽑는 대신, 고른 자막 트랙을 뺀 새 영상을 만든다. "
+                             "영상·소리는 다시 압축하지 않고 그대로 옮긴다. "
+                             "원본 파일은 건드리지 않는다 (-t/--lang 을 안 주면 자막을 전부 뺀다)")
     parser.add_argument("-o", "--output", metavar="FILE", help="출력 파일 (입력 1개 + 트랙 1개일 때만)")
     parser.add_argument("--outdir", metavar="DIR", help="출력 폴더 (기본: 입력 파일과 같은 폴더)")
     parser.add_argument("-t", "--track", type=int, action="append", metavar="N",
@@ -119,6 +126,55 @@ def _check_tools(need_ocr: bool) -> list[str]:
     return problems
 
 
+def _file_size(num_bytes: int) -> str:
+    """사람이 읽는 크기. 영상은 기가바이트, 시험용 파일은 킬로바이트다."""
+    value = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:,.1f}{unit}" if unit != "B" else f"{int(value)}B"
+        value /= 1024
+    return f"{value:,.1f}GB"
+
+
+def _remove_from_file(source: Path, tracks, selected, args, say) -> tuple[int, int]:
+    """고른 자막을 뺀 새 영상을 만든다. (성공 수, 실패 수)"""
+    if not which("ffmpeg"):
+        print(f"[!] {_check_tools(need_ocr=False)[0]}", file=sys.stderr)
+        return 0, 1
+
+    plan = plan_removal(tracks, selected)
+    target = Path(args.output) if args.output else default_target(
+        source, Path(args.outdir) if args.outdir else None)
+
+    if target.resolve() == source.resolve():
+        print(f"[!] 원본을 덮어쓸 수는 없습니다: {target}", file=sys.stderr)
+        return 0, 1
+    if target.exists() and not args.overwrite:
+        print(f"[!] 이미 있습니다: {target} (--overwrite 로 덮어쓰기)", file=sys.stderr)
+        return 0, 1
+
+    say(f"{source.name}")
+    say(f"  뺄 자막 {len(plan.remove)}개")
+    for track in plan.remove:
+        say(f"    {track.describe()}")
+    if plan.keep:
+        say(f"  남는 자막 {len(plan.keep)}개")
+        for track in plan.keep:
+            say(f"    {track.describe()}")
+    else:
+        say("  남는 자막 없음 — 자막이 하나도 없는 영상이 됩니다")
+
+    started = time.monotonic()
+    try:
+        remove_tracks(source, plan, target)
+    except (FFmpegError, ToolMissing, RuntimeError, ValueError) as error:
+        print(f"    [!] 실패: {error}", file=sys.stderr)
+        return 0, 1
+
+    say(f"  -> {target}  ({_file_size(target.stat().st_size)}, {time.monotonic() - started:.1f}초)")
+    return 1, 0
+
+
 def _process_file(source: Path, args, used: set[Path]) -> tuple[int, int]:
     """(성공한 트랙 수, 실패한 트랙 수)"""
     say = (lambda *a: None) if args.quiet else (lambda *a: print(*a))
@@ -145,6 +201,9 @@ def _process_file(source: Path, args, used: set[Path]) -> tuple[int, int]:
         print(f"[!] {source.name}: 조건에 맞는 자막 트랙이 없습니다 "
               f"(--list 로 확인해 보세요).", file=sys.stderr)
         return 0, 1
+
+    if args.remove:
+        return _remove_from_file(source, tracks, selected, args, say)
 
     if args.output and len(selected) > 1:
         print("[!] -o 는 트랙 하나만 뽑을 때 쓸 수 있습니다. -t 로 트랙을 지정하거나 "
@@ -224,6 +283,14 @@ def _process_file(source: Path, args, used: set[Path]) -> tuple[int, int]:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+
+    # -o 는 결과가 하나일 때만 뜻이 있다. 여러 파일에 같은 이름을 주면 앞의 것이
+    # 뒤의 것에 덮여 사라진다(--overwrite 와 함께면 소리 없이).
+    if args.output and len(args.inputs) > 1:
+        print("[!] -o 는 입력 파일 하나일 때만 쓸 수 있습니다. --outdir 을 쓰세요.",
+              file=sys.stderr)
+        return 1
+
     used: set[Path] = set()
     total_ok = total_failed = 0
 

@@ -48,6 +48,10 @@ class SubtitleTrack:
     default: bool
     forced: bool
     hearing_impaired: bool
+    #: ffprobe 가 1 로 보고한 모든 disposition 이름. 위 셋은 자주 쓰여 따로
+    #: 꺼내 두었지만, 자막을 뺀 영상을 다시 쓸 때는 우리가 모델로 만들지 않은
+    #: 표시(코멘터리·화면해설 …)까지 그대로 옮겨야 해서 전부 들고 있는다.
+    flags: tuple[str, ...] = ()
 
     @property
     def is_bitmap(self) -> bool:
@@ -104,6 +108,7 @@ def probe_subtitles(path) -> list[SubtitleTrack]:
                 default=bool(disposition.get("default")),
                 forced=bool(disposition.get("forced")),
                 hearing_impaired=bool(disposition.get("hearing_impaired")),
+                flags=tuple(name for name, on in disposition.items() if on),
             )
         )
     return tracks
