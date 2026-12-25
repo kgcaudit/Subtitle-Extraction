@@ -17,7 +17,7 @@ import { OcrPool, pickLanguage } from './ocr.js';
 import { tidy } from './postprocess.js';
 import { render, formatTimestamp } from './srt.js';
 import { makeZip } from './zip.js';
-import { planTrim, writeTrimmed } from './mkvTrim.js';
+import { planTrim, trimmedBlob, writeTrimmed } from './mkvTrim.js';
 import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from './label.js';
 import {
   canPickFolder, loadFolder, rememberFolder, forgetFolder,
@@ -249,13 +249,19 @@ function selectableTracks() {
 }
 
 /**
- * '영상에서 빼기' 를 보여 줄 수 있는 파일인가.
+ * '영상에서 빼기' 를 보여 줄 수 있는 파일인가. MKV/WebM 만 다룬다.
  *
- * MKV/WebM 만 다룬다. 그리고 수십 기가바이트짜리 영상을 새로 써야 하므로 저장
- * 위치를 고를 수 있는 브라우저여야 한다 — 메모리에 들고 있을 수가 없다.
+ * 브라우저는 가리지 않는다. 저장할 곳을 고를 수 있으면(크롬·엣지) 그 파일로
+ * 흘려 쓰고, 아니면(아이폰·사파리) 평소처럼 내려받는다 — 결과는 원본 조각을
+ * 참조만 하는 Blob 이라 메모리에 들고 있지 않는다.
  */
 function canTrim() {
-  return state.container === 'mkv' && typeof globalThis.showSaveFilePicker === 'function';
+  return state.container === 'mkv';
+}
+
+/** 저장할 곳을 직접 고를 수 있는 브라우저인가. */
+function canPickSaveFile() {
+  return typeof globalThis.showSaveFilePicker === 'function';
 }
 
 function updateTrackCount() {
@@ -686,18 +692,23 @@ async function trimSelected() {
   );
   if (!chosen.length) return;
 
+  const dot = state.file.name.lastIndexOf('.');
+  const outputName = `${state.file.name.slice(0, dot)}.subs-removed${state.file.name.slice(dot)}`;
+
   // 저장 위치를 먼저 묻는다. 큰 파일을 새로 쓰는 일이라 사용자가 자리를 정하고
-  // 시작하는 게 맞고, 이 창 자체가 '정말 할 것인가' 를 겸한다.
-  const base = state.file.name.replace(/\.[^.]+$/, '');
-  let handle;
-  try {
-    handle = await globalThis.showSaveFilePicker({
-      suggestedName: `${base}.subs-removed${state.file.name.slice(state.file.name.lastIndexOf('.'))}`,
-      types: [{ description: 'Matroska 영상', accept: { 'video/x-matroska': ['.mkv', '.webm'] } }],
-    });
-  } catch (error) {
-    if (error?.name !== 'AbortError') say(`저장할 곳을 정하지 못했습니다: ${error.message}`, true);
-    return;
+  // 시작하는 게 맞고, 이 창 자체가 '정말 할 것인가' 를 겸한다. 아이폰처럼 이
+  // 창이 없는 곳에서는 다 만든 뒤 평소처럼 내려받는다.
+  let handle = null;
+  if (canPickSaveFile()) {
+    try {
+      handle = await globalThis.showSaveFilePicker({
+        suggestedName: outputName,
+        types: [{ description: 'Matroska 영상', accept: { 'video/x-matroska': ['.mkv', '.webm'] } }],
+      });
+    } catch (error) {
+      if (error?.name !== 'AbortError') say(`저장할 곳을 정하지 못했습니다: ${error.message}`, true);
+      return;
+    }
   }
 
   setBusy(true);
@@ -715,19 +726,27 @@ async function trimSelected() {
       (done, total) => showProgress(total ? done / total : null),
     );
 
-    writable = await handle.createWritable();
-    say(`영상을 새로 쓰는 중… (${plan.patches.length}군데를 비웁니다)`);
-    showWork('쓰는 중…');
-    await writeTrimmed(state.file, plan, writable, {
-      onProgress: (done, total) => showProgress(total ? done / total : null),
-      shouldStop: () => state.stopTrim,
-    });
-    await writable.close();
-    writable = null;
-
     const names = chosen.map((track) => languageName(track.language)).join(', ');
-    say(`'${handle.name}' 에 저장했습니다 — ${names} 자막을 뺐습니다.`);
-    sayInBar(`'${handle.name}' 저장함`);
+
+    if (handle) {
+      writable = await handle.createWritable();
+      say(`영상을 새로 쓰는 중… (${plan.patches.length}군데를 비웁니다)`);
+      showWork('쓰는 중…');
+      await writeTrimmed(state.file, plan, writable, {
+        onProgress: (done, total) => showProgress(total ? done / total : null),
+        shouldStop: () => state.stopTrim,
+      });
+      await writable.close();
+      writable = null;
+      say(`'${handle.name}' 에 저장했습니다 — ${names} 자막을 뺐습니다.`);
+      sayInBar(`'${handle.name}' 저장함`);
+    } else {
+      // 엮는 것은 거의 공짜다(원본 조각을 참조만 한다). 실제 복사는 브라우저가
+      // 내려받으며 한다 — 그동안의 진행은 브라우저가 보여 준다.
+      saveBlob(trimmedBlob(state.file, plan), outputName);
+      say(`'${outputName}' 내려받기를 시작했습니다 — ${names} 자막을 뺐습니다.`);
+      sayInBar('내려받기 시작함');
+    }
   } catch (error) {
     // 멈췄거나 실패했으면 쓰다 만 파일을 남기지 않는다.
     await writable?.abort?.().catch(() => {});

@@ -826,3 +826,49 @@ test('MKV 가 아니면 빼기 단추를 보여 주지 않는다', { timeout: 30
     assert.ok(await page.isHidden('#trim'));
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
+
+/**
+ * 아이폰 — 파일에 직접 쓰는 길이 없는 브라우저.
+ *
+ * iOS 는 사파리든 그 안의 크롬이든 속이 모두 WebKit 이라 File System Access 가
+ * 없다. 그래도 자막은 뺄 수 있어야 한다 — 평소처럼 내려받는 길로 간다.
+ */
+test('저장 창이 없는 브라우저에서는 평소처럼 내려받는다', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('many.mkv'));
+    await page.waitForFunction(
+      () => document.querySelectorAll('#tracks .track').length === 8,
+      { timeout: 30000 },
+    );
+    // 저장 창이 없어도 단추는 보여야 한다.
+    assert.ok(await page.isVisible('#trim'), '내려받기로라도 할 수 있어야 합니다');
+
+    await page.click('#langChips button[data-lang="JPN"]');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('#trim'),
+    ]);
+    assert.equal(download.suggestedFilename(), 'many.subs-removed.mkv');
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+
+    const saved = join(tmpdir(), `subex-trim-${Date.now()}.mkv`);
+    await download.saveAs(saved);
+    try {
+      const source = readFileSync(fixture('many.mkv'));
+      const out = readFileSync(saved);
+      assert.equal(out.length, source.length, '크기가 달라지면 이 방식의 전제가 깨진 것입니다');
+
+      // 내려받은 파일을 다시 읽어 트랙이 빠졌는지 본다.
+      const languages = await page.evaluate(async (bytes) => {
+        const { listSubtitleTracks } = await import('./src/mkv.js');
+        const file = new File([new Uint8Array(bytes)], 'out.mkv');
+        return (await listSubtitleTracks(file)).tracks.map((track) => track.language);
+      }, [...out]);
+      assert.deepEqual(languages, ['eng', 'kor', 'fra', 'deu', 'spa', 'chi', 'und']);
+    } finally {
+      rmSync(saved, { force: true });
+    }
+  }, { prepare: (page) => page.addInitScript('delete window.showSaveFilePicker;') });
+});

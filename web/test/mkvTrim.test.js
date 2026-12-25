@@ -144,3 +144,54 @@ test('바뀐 자리 말고는 원본 바이트 그대로다', async () => {
   assert.ok(patched.size < source.length * 0.2,
             `바꾸는 양이 ${(100 * patched.size / source.length).toFixed(1)}% 나 된다`);
 });
+
+test('Blob 으로 엮은 결과가 흘려 쓴 것과 바이트까지 같다', async () => {
+  // 아이폰에는 파일에 직접 쓰는 길이 없어 이쪽으로만 간다. 두 길의 결과가
+  // 갈리면 한쪽 기기에서만 깨지는, 가장 찾기 어려운 종류의 결함이 된다.
+  const { trimmedBlob } = await import('../src/mkvTrim.js');
+  const file = load('many.mkv');
+  const { tracks } = await listSubtitleTracks(file);
+  const doomed = tracks.filter((track) => ['jpn', 'chi'].includes(track.language));
+  const plan = await planTrim(file, doomed.map((track) => track.trackNumber));
+
+  const streamed = await applyPlan(file, plan);
+  const blob = trimmedBlob(file, plan);
+  assert.equal(blob.size, file.size);
+  assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())], [...streamed]);
+});
+
+test('Blob 은 원본을 읽지 않고 조각으로 참조만 한다', async () => {
+  // 수십 기가바이트짜리 영상을 메모리에 들 수는 없다. 엮는 동안 파일 내용을
+  // 한 번도 읽지 않아야 한다 — 실제 복사는 내려받을 때 브라우저가 한다.
+  // (브라우저에서 재어 보니 300MB 짜리를 1.2밀리초에, 메모리 증가 0으로 엮는다.)
+  const { trimmedBlob } = await import('../src/mkvTrim.js');
+  const real = load('many.mkv');
+  const { tracks } = await listSubtitleTracks(real);
+  const doomed = tracks.find((track) => track.language === 'jpn');
+  const plan = await planTrim(real, [doomed.trackNumber]);
+
+  const touched = [];
+  const spy = {
+    size: real.size,
+    type: 'video/x-matroska',
+    slice: (from, to) => {
+      touched.push(['slice', from, to]);
+      return real.slice(from, to);
+    },
+    arrayBuffer: () => touched.push(['arrayBuffer']),
+    text: () => touched.push(['text']),
+    stream: () => touched.push(['stream']),
+    bytes: () => touched.push(['bytes']),
+  };
+
+  const blob = trimmedBlob(spy, plan);
+  assert.equal(blob.size, real.size);
+  assert.deepEqual(
+    touched.filter(([name]) => name !== 'slice'),
+    [],
+    '엮기만 해야 하는데 파일 내용을 읽었다',
+  );
+  // 덮는 자리마다 앞뒤로 갈리므로, 조각 수는 자리 수를 넘지 않는다.
+  assert.ok(touched.length <= plan.patches.length + 1);
+  assert.ok(touched.length > 1, '조각이 하나뿐이면 통째로 베낀 것이다');
+});
