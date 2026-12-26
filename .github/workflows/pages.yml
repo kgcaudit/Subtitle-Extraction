@@ -49,6 +49,21 @@ jobs:
           touch _site/.nojekyll
           echo "올라갈 크기: $(du -sh _site | cut -f1)"
 
+      - name: 판 번호 붙이기 (캐시가 섞이지 않도록)
+        # index.html 과 src/*.js 는 따로 캐시된다. 새 판을 올려도 브라우저가
+        # 한쪽만 묵은 것으로 들고 있으면, 새 화면 요소가 통째로 사라진 것처럼
+        # 보인다(실제로 '앞부분 잘라내기' 칸이 안 보이는 일이 있었다).
+        # 주소에 판 번호를 붙여 두면 한쪽만 묵을 수가 없다.
+        run: |
+          SHA="${GITHUB_SHA::7}"
+          sed -i "s|src=\"src/app.js\"|src=\"src/app.js?v=$SHA\"|" _site/index.html
+          sed -i "s|href=\"styles.css\"|href=\"styles.css?v=$SHA\"|" _site/index.html
+          sed -i "s|>개발중<|>$SHA<|" _site/index.html
+          # 모듈끼리의 import 에도 똑같이 붙인다. 하나라도 빠지면 그 모듈만 묵는다.
+          sed -i -E "s|from '(\./[A-Za-z0-9_]+\.js)'|from '\1?v=$SHA'|g" _site/src/*.js
+          echo "판 $SHA"
+          grep -c "?v=$SHA" _site/index.html _site/src/app.js
+
       - uses: actions/configure-pages@v5
         with:
           enablement: true
