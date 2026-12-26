@@ -937,3 +937,32 @@ test('시간이 아닌 것을 적으면 자르지 않고 알려 준다', { timeo
     assert.equal(await page.evaluate(() => window.__savedAs ?? null), null);
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
+
+/**
+ * 자막이 하나도 없는 영상.
+ *
+ * '자막이 없다' 와 '우리가 못 읽었다' 는 전혀 다른 일인데 화면이 똑같으면 가릴 수
+ * 없다. 그리고 자막이 없다고 해서 **영상 자르기까지 사라지면 안 된다** — 실제로
+ * 그렇게 보이는 일이 있었다.
+ */
+test('자막이 없어도 무엇을 찾았는지 알려 주고, 잘라내기는 그대로 쓸 수 있다', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('nosubs.mkv'));
+    await page.waitForFunction(
+      () => document.getElementById('status').textContent.includes('자막 트랙이 없습니다'),
+      { timeout: 30000 },
+    );
+    const status = await page.textContent('#status');
+    // 영상·소리를 찾았다면 읽기는 제대로 된 것이다. 그 사실이 화면에 있어야 한다.
+    assert.match(status, /MKV/);
+    assert.match(status, /영상 1/);
+    assert.match(status, /소리 1/);
+
+    assert.ok(await page.isHidden('#trackSection'), '자막이 없으면 트랙 칸은 감춘다');
+    assert.ok(await page.isVisible('#cutSection'), '자막이 없어도 잘라내기는 쓸 수 있어야 합니다');
+    assert.ok(!(await page.isDisabled('#cut')));
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+  }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
+});

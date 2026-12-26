@@ -183,6 +183,7 @@ function setBusy(busy) {
   if (!busy) showWork(null);
   if (ui.trackCount) updateTrackCount();
   if (ui.downloadZip) updateResultCount();
+  renderCutSection();
   ui.file.disabled = busy;
   if (ui.ocrLang) ui.ocrLang.disabled = busy;
   if (ui.ocrFit) ui.ocrFit.disabled = busy;
@@ -274,11 +275,6 @@ function updateTrackCount() {
     ui.trim.hidden = !canTrim() || !total;
     ui.trim.disabled = state.busy || state.selected.size === 0;
   }
-  if (ui.cutSection) {
-    ui.cutSection.hidden = state.container !== 'mkv';
-    ui.cut.disabled = state.busy;
-    ui.cutAt.disabled = state.busy;
-  }
   ui.trackCount.textContent = total
     ? `${total}개 중 ${state.selected.size}개 선택`
     : '';
@@ -291,6 +287,19 @@ function updateTrackCount() {
     chip.setAttribute('aria-pressed', String(indexes.every((i) => state.selected.has(i))));
     chip.disabled = state.busy;
   }
+}
+
+/**
+ * 잘라내기 칸을 보일지 정한다.
+ *
+ * 자막 목록을 그리는 흐름에서 떼어 두었다. 자막을 하나도 못 찾았다고 해서 영상
+ * 자르기까지 사라질 이유가 없는데, 한데 묶여 있으면 그렇게 된다.
+ */
+function renderCutSection() {
+  if (!ui.cutSection) return;
+  ui.cutSection.hidden = state.container !== 'mkv';
+  if (ui.cut) ui.cut.disabled = state.busy;
+  if (ui.cutAt) ui.cutAt.disabled = state.busy;
 }
 
 function trackLanguage(track) {
@@ -571,6 +580,21 @@ async function openFiles(files) {
   }
 }
 
+/**
+ * 자막은 없지만 **무엇은 찾았는지** 를 적는다.
+ *
+ * '자막이 없는 영상' 과 '우리가 못 읽은 영상' 은 전혀 다른 일인데, 화면이 똑같이
+ * 보이면 가릴 수가 없다. 영상·소리를 찾았다면 읽기는 제대로 된 것이다.
+ */
+function foundNote(container, others) {
+  if (!others) return '';
+  const parts = [container.toUpperCase()];
+  if (others.video) parts.push(`영상 ${others.video}`);
+  if (others.audio) parts.push(`소리 ${others.audio}`);
+  if (others.other) parts.push(`그 밖 ${others.other}`);
+  return ` (${parts.join(' · ')})`;
+}
+
 async function openFile(file, indexText = null, indexName = null) {
   state.file = file;
   state.indexText = indexText;
@@ -583,10 +607,11 @@ async function openFile(file, indexText = null, indexName = null) {
   say(`${file.name} — 자막 트랙을 찾는 중…`);
 
   try {
-    const { container, tracks, context } = await listTracks(file, { indexText });
+    const { container, tracks, context, others } = await listTracks(file, { indexText });
     state.container = container;
     state.tracks = tracks;
     state.context = context;
+    renderCutSection();
 
     // 트랙이 몇 개 없으면 다 켜 두는 게 편하다. 스물 몇 개씩 되는 영화도 있는데
     // 그때 전부 켜 두면 누르는 순간 필요 없는 것까지 다 뽑는다.
@@ -598,7 +623,8 @@ async function openFile(file, indexText = null, indexName = null) {
     say(
       state.tracks.length
         ? `자막 트랙 ${state.tracks.length}개를 찾았습니다.`
-        : '자막 트랙이 없습니다. 화면에 새겨진(번인) 자막이거나 자막이 없는 영상일 수 있습니다.',
+        : `자막 트랙이 없습니다${foundNote(container, others)}. ` +
+          '화면에 새겨진(번인) 자막이거나 자막이 없는 영상일 수 있습니다.',
       state.tracks.length === 0,
     );
   } catch (error) {

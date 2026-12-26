@@ -58,8 +58,8 @@ export async function probe(file, { indexText = null } = {}) {
   }
 
   if (kind === 'mkv') {
-    const { tracks, timestampScale } = await listSubtitleTracks(file);
-    return { container: 'mkv', tracks, context: { timestampScale } };
+    const { tracks, others, timestampScale } = await listSubtitleTracks(file);
+    return { container: 'mkv', tracks, others, context: { timestampScale } };
   }
 
   if (kind === 'mp4') {

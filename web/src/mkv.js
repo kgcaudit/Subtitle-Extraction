@@ -126,6 +126,9 @@ const CODEC_MIME = {
 export async function listSubtitleTracks(file) {
   const reader = new SliceReader(file);
   const tracks = [];
+  // 자막이 아닌 트랙도 센다. '자막이 없다' 와 '아무것도 못 읽었다' 는 전혀 다른
+  // 일인데, 세어 두지 않으면 화면에서 둘을 가릴 수가 없다.
+  const others = { video: 0, audio: 0, other: 0 };
   let timestampScale = 1000000;
 
   let offset = 0;
@@ -147,7 +150,10 @@ export async function listSubtitleTracks(file) {
           timestampScale = readUint(await reader.ensure(child.dataStart, child.dataSize));
         } else if (child.id === ID.TRACK_ENTRY) {
           const track = await readTrackEntry(reader, child);
-          if (track) tracks.push(track);
+          if (track.trackType === 17) tracks.push(track);
+          else if (track.trackType === 1) others.video += 1;
+          else if (track.trackType === 2) others.audio += 1;
+          else others.other += 1;
         }
         inner = child.dataStart + child.dataSize;
       }
@@ -161,7 +167,7 @@ export async function listSubtitleTracks(file) {
   tracks.forEach((track, index) => {
     track.subtitleIndex = index;
   });
-  return { tracks, timestampScale, bytesFetched: reader.bytesFetched };
+  return { tracks, others, timestampScale, bytesFetched: reader.bytesFetched };
 }
 
 async function readTrackEntry(reader, element) {
@@ -215,7 +221,8 @@ async function readTrackEntry(reader, element) {
     offset = child.dataStart + child.dataSize;
   }
 
-  if (entry.trackType !== 17) return null; // 17 = 자막
+  // 자막이 아닌 트랙도 돌려준다. 거르는 일은 부르는 쪽이 한다 — 무엇이 들어
+  // 있었는지 세어야 하기 때문이다(17 = 자막).
   entry.language = entry.languageIetf || entry.languageLegacy;
   entry.mimeType = CODEC_MIME[entry.codecId] || entry.codecId;
   return entry;

@@ -185,6 +185,22 @@ def main() -> None:
     command.append(str(many))
     subprocess.run(command, check=True)
 
+    # --- 자막이 하나도 없는 영상 ---
+    # '자막이 없다' 와 '우리가 못 읽었다' 는 다른 일이고, 자막이 없다고 해서
+    # 영상 자르기 칸까지 사라지면 안 된다. 실제로 그런 일이 있었다.
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=0x203040:s=160x90:d=12:r=5",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=12:sample_rate=8000",
+            "-map", "0:v", "-map", "1:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-crf", "40",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "16k",
+            str(FIXTURES / "nosubs.mkv"),
+        ],
+        check=True,
+    )
+
     # --- 덩어리가 여럿인 영상 (앞부분 자르기 시험용) ---
     # 자르기는 덩어리 경계에서만 일어나므로, 덩어리가 하나뿐인 자료로는 아무것도
     # 확인할 수 없다. 30초짜리로 만들어 여러 덩어리가 생기게 한다. 챕터도 넣어
