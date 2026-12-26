@@ -872,3 +872,68 @@ test('저장 창이 없는 브라우저에서는 평소처럼 내려받는다', 
     }
   }, { prepare: (page) => page.addInitScript('delete window.showSaveFilePicker;') });
 });
+
+/**
+ * 앞부분 잘라내기 — 진짜 브라우저에서.
+ *
+ * 바이트가 실제로 움직이는 조작이라, 위치 값이 한 군데만 어긋나도 영상이 못 쓰게
+ * 된다. 브라우저가 진짜로 만들어 주는 쓰기 통로로 끝까지 내보내 보고 다시 읽는다.
+ */
+test('앞부분을 잘라내면 길이가 줄고 자막이 당겨진다', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('clips.mkv'));
+    await page.waitForFunction(
+      () => document.querySelectorAll('#tracks .track').length === 2,
+      { timeout: 30000 },
+    );
+    assert.ok(await page.isVisible('#cutSection'), 'MKV 인데 잘라내기 칸이 없습니다');
+
+    await page.fill('#cutAt', '10');
+    await page.click('#cut');
+    await page.waitForFunction(
+      () => document.getElementById('status').textContent.includes('저장했습니다'),
+      { timeout: 120000 },
+    );
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+    assert.match(await page.evaluate(() => window.__savedAs), /\.cut\.mkv$/);
+
+    const checked = await page.evaluate(async () => {
+      const { listSubtitleTracks, readSamplesForTracks } = await import('./src/mkv.js');
+      const root = await navigator.storage.getDirectory();
+      const file = await (await root.getFileHandle('trimmed.mkv')).getFile();
+      const { tracks, timestampScale } = await listSubtitleTracks(file);
+      const korean = tracks.find((track) => track.language === 'kor');
+      const samples = (await readSamplesForTracks(file, [korean.trackNumber], timestampScale))
+        .get(korean.trackNumber).samples;
+      return { size: file.size, languages: tracks.map((x) => x.language), first: samples[0]?.startMs };
+    });
+
+    const source = readFileSync(fixture('clips.mkv'));
+    assert.ok(checked.size < source.length, '잘랐는데 작아지지 않았습니다');
+    assert.deepEqual(checked.languages, ['kor', 'eng'], '트랙이 사라졌습니다');
+    assert.equal(checked.first, 0, '첫 자막이 0 초에서 시작해야 합니다');
+  }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
+});
+
+test('시간이 아닌 것을 적으면 자르지 않고 알려 준다', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page) => {
+    await page.setInputFiles('#file', fixture('clips.mkv'));
+    await page.waitForFunction(
+      () => document.querySelectorAll('#tracks .track').length === 2,
+      { timeout: 30000 },
+    );
+    await page.fill('#cutAt', '한참');
+    await page.click('#cut');
+    await page.waitForFunction(
+      () => document.getElementById('status').classList.contains('error'),
+      { timeout: 10000 },
+    );
+    assert.match(await page.textContent('#status'), /1:30/);
+    // 아무것도 만들지 않아야 한다.
+    assert.equal(await page.evaluate(() => window.__savedAs ?? null), null);
+  }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
+});

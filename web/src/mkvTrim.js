@@ -30,6 +30,9 @@
 
 import { SliceReader } from './reader.js';
 import { readElementHeader, readUint, readVint } from './mkv.js';
+import { COPY_CHUNK, editedBlob, writeEdited } from './mkvEdit.js';
+
+export { COPY_CHUNK };
 
 const ID = {
   SEGMENT: 0x18538067,
@@ -55,9 +58,6 @@ const ID = {
 
 /** 훑을 때 쓰는 덩이 크기. 블록 머리말만 보고 본문은 건너뛰므로 작게 잡는다. */
 const SCAN_CHUNK = 256 << 10;
-
-/** 내보낼 때 한 번에 흘려 보내는 양. */
-export const COPY_CHUNK = 8 << 20;
 
 /**
  * 정확히 `total` 바이트를 차지하는 Void 요소를 만든다.
@@ -229,55 +229,22 @@ export async function planTrim(file, trackNumbers, onProgress) {
   return { patches, blocks, bytesRead: reader.bytesFetched, fileSize: file.size };
 }
 
+/** 덮을 자리를 '그 길이만큼의 Void 로 바꾸기' 라는 고침 목록으로 옮긴다. */
+function voidEdits(plan) {
+  return plan.patches.map((patch) => ({ ...patch, bytes: makeVoid(patch.length) }));
+}
+
 /**
  * 계획대로 만든 결과를 Blob 으로 엮는다 — 파일 쓰기 권한이 없는 브라우저용.
- *
- * 바이트를 베끼지 않는다. Blob 은 원본 파일의 조각을 **참조로** 들고 있을 뿐이라,
- * 300MB 짜리로 재어 보니 엮는 데 1.2밀리초, 메모리 증가 0바이트였다. 실제 복사는
- * 사용자가 내려받을 때 브라우저가 한다.
  *
  * 아이폰·아이패드에는 파일에 직접 쓰는 길(File System Access)이 아예 없어서 —
  * 사파리든 그 안의 크롬이든 속은 모두 WebKit 이다 — 이 길이 유일하다.
  */
 export function trimmedBlob(file, plan) {
-  const parts = [];
-  let read = 0;
-  for (const patch of plan.patches) {
-    if (patch.start > read) parts.push(file.slice(read, patch.start));
-    parts.push(makeVoid(patch.length));
-    read = patch.start + patch.length;
-  }
-  if (read < file.size) parts.push(file.slice(read));
-  return new Blob(parts, { type: file.type || 'video/x-matroska' });
+  return editedBlob(file, voidEdits(plan));
 }
 
-/**
- * 계획대로 새 파일을 내보낸다.
- *
- * 손대지 않는 구간은 브라우저에게 통째로 넘긴다 — 자바스크립트가 바이트를
- * 하나씩 만지지 않으므로 빠르다. 바뀌는 곳은 Void 몇 개가 전부다.
- */
-export async function writeTrimmed(file, plan, writable, { onProgress, shouldStop } = {}) {
-  let read = 0;
-  let written = 0;
-
-  const flow = async (from, to) => {
-    for (let at = from; at < to; at += COPY_CHUNK) {
-      if (shouldStop?.()) throw new DOMException('사용자가 멈췄습니다', 'AbortError');
-      const end = Math.min(at + COPY_CHUNK, to);
-      await writable.write(file.slice(at, end));
-      written += end - at;
-      onProgress?.(written, file.size);
-    }
-  };
-
-  for (const patch of plan.patches) {
-    await flow(read, patch.start);
-    await writable.write(makeVoid(patch.length));
-    written += patch.length;
-    read = patch.start + patch.length;
-  }
-  await flow(read, file.size);
-  onProgress?.(file.size, file.size);
-  return written;
+/** 계획대로 새 파일을 내보낸다. */
+export function writeTrimmed(file, plan, writable, options) {
+  return writeEdited(file, voidEdits(plan), writable, options);
 }

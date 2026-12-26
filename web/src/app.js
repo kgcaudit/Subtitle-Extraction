@@ -18,6 +18,7 @@ import { tidy } from './postprocess.js';
 import { render, formatTimestamp } from './srt.js';
 import { makeZip } from './zip.js';
 import { planTrim, trimmedBlob, writeTrimmed } from './mkvTrim.js';
+import { cutBlob, formatTime, parseTime, planCut, writeCut } from './mkvCut.js';
 import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from './label.js';
 import {
   canPickFolder, loadFolder, rememberFolder, forgetFolder,
@@ -56,6 +57,9 @@ const ui = {
   pickDir: document.getElementById('pickDir'),
   clearDir: document.getElementById('clearDir'),
   trim: document.getElementById('trim'),
+  cutSection: document.getElementById('cutSection'),
+  cutAt: document.getElementById('cutAt'),
+  cut: document.getElementById('cut'),
 };
 
 /** 그림 자막 인식 설정. 측정해 보면 자료에 따라 최선이 달라 고를 수 있게 했다. */
@@ -90,8 +94,8 @@ const state = {
   results: [],
   // 골라 둔 저장 폴더(File System Access). 없으면 브라우저에 맡긴다.
   saveDir: null,
-  // 자막을 빼는 동안 멈추라는 표시.
-  stopTrim: false,
+  // 오래 걸리는 일(자막 빼기·앞부분 자르기)을 멈추라는 표시.
+  stopWork: false,
   languageNotice: null,
 };
 
@@ -269,6 +273,11 @@ function updateTrackCount() {
   if (ui.trim) {
     ui.trim.hidden = !canTrim() || !total;
     ui.trim.disabled = state.busy || state.selected.size === 0;
+  }
+  if (ui.cutSection) {
+    ui.cutSection.hidden = state.container !== 'mkv';
+    ui.cut.disabled = state.busy;
+    ui.cutAt.disabled = state.busy;
   }
   ui.trackCount.textContent = total
     ? `${total}개 중 ${state.selected.size}개 선택`
@@ -698,21 +707,11 @@ async function trimSelected() {
   // 저장 위치를 먼저 묻는다. 큰 파일을 새로 쓰는 일이라 사용자가 자리를 정하고
   // 시작하는 게 맞고, 이 창 자체가 '정말 할 것인가' 를 겸한다. 아이폰처럼 이
   // 창이 없는 곳에서는 다 만든 뒤 평소처럼 내려받는다.
-  let handle = null;
-  if (canPickSaveFile()) {
-    try {
-      handle = await globalThis.showSaveFilePicker({
-        suggestedName: outputName,
-        types: [{ description: 'Matroska 영상', accept: { 'video/x-matroska': ['.mkv', '.webm'] } }],
-      });
-    } catch (error) {
-      if (error?.name !== 'AbortError') say(`저장할 곳을 정하지 못했습니다: ${error.message}`, true);
-      return;
-    }
-  }
+  const handle = await askWhereToSave(outputName);
+  if (handle === false) return;              // 사용자가 창을 닫았다
 
   setBusy(true);
-  state.stopTrim = false;
+  state.stopWork = false;
   ui.trim.disabled = false;
   ui.trim.textContent = '멈추기';
   let writable = null;
@@ -734,7 +733,7 @@ async function trimSelected() {
       showWork('쓰는 중…');
       await writeTrimmed(state.file, plan, writable, {
         onProgress: (done, total) => showProgress(total ? done / total : null),
-        shouldStop: () => state.stopTrim,
+        shouldStop: () => state.stopWork,
       });
       await writable.close();
       writable = null;
@@ -756,6 +755,82 @@ async function trimSelected() {
     showProgress(null);
     ui.trim.textContent = '빼기';
     setBusy(false);
+  }
+}
+
+/**
+ * 영상 앞부분을 잘라낸다.
+ *
+ * 자막 빼기와 달리 바이트가 실제로 줄어든다. 그래도 다시 엮지는 않는다 —
+ * 남는 것이 전부 같은 양만큼 앞으로 당겨질 뿐이라, 위치 값은 '빼기 한 번' 으로
+ * 고쳐진다(mkvCut.js).
+ */
+async function cutFront() {
+  if (!state.file || state.busy || state.container !== 'mkv') return;
+
+  const wantMs = parseTime(ui.cutAt.value);
+  if (wantMs === null || wantMs <= 0) {
+    say("잘라낼 지점을 '1:30' 이나 '90' 처럼 적어 주세요.", true);
+    ui.cutAt.focus();
+    return;
+  }
+
+  const dot = state.file.name.lastIndexOf('.');
+  const outputName = `${state.file.name.slice(0, dot)}.cut${state.file.name.slice(dot)}`;
+  const handle = await askWhereToSave(outputName);
+  if (handle === false) return;              // 사용자가 창을 닫았다
+
+  setBusy(true);
+  state.stopWork = false;
+  ui.cut.disabled = false;
+  ui.cut.textContent = '멈추기';
+  let writable = null;
+
+  try {
+    say(`${formatTime(wantMs)} 까지 잘라낼 자리를 찾는 중…`);
+    const plan = await planCut(state.file, wantMs,
+                               (done, total) => showProgress(total ? done / total : null));
+    const where = `${formatTime(plan.cutMs)} 지점(키프레임)에서 자릅니다`;
+
+    if (handle) {
+      writable = await handle.createWritable();
+      say(`${where} — 새 파일을 쓰는 중…`);
+      await writeCut(state.file, plan, writable, {
+        onProgress: (done, total) => showProgress(total ? done / total : null),
+        shouldStop: () => state.stopWork,
+      });
+      await writable.close();
+      writable = null;
+      say(`'${handle.name}' 에 저장했습니다 — ${where.replace('자릅니다', '잘랐습니다')}.`);
+    } else {
+      saveBlob(cutBlob(state.file, plan), outputName);
+      say(`'${outputName}' 내려받기를 시작했습니다 — ${where.replace('자릅니다', '잘랐습니다')}.`);
+    }
+  } catch (error) {
+    await writable?.abort?.().catch(() => {});
+    if (error?.name === 'AbortError') say('멈췄습니다. 만들던 파일은 지웠습니다.');
+    else say(`잘라내지 못했습니다: ${error.message}`, true);
+  } finally {
+    showProgress(null);
+    ui.cut.textContent = '잘라내기';
+    setBusy(false);
+  }
+}
+
+/**
+ * 저장할 곳을 묻는다. 창이 없는 브라우저(아이폰)에서는 null 을 돌려주어
+ * 나중에 평소처럼 내려받게 한다. 사용자가 창을 닫으면 false.
+ */
+async function askWhereToSave(suggestedName) {
+  if (!canPickSaveFile()) return null;
+  try {
+    return await globalThis.showSaveFilePicker({
+      suggestedName,
+      types: [{ description: 'Matroska 영상', accept: { 'video/x-matroska': ['.mkv', '.webm'] } }],
+    });
+  } catch (error) {
+    if (error?.name !== 'AbortError') say(`저장할 곳을 정하지 못했습니다: ${error.message}`, true);
+    return false;
   }
 }
 
@@ -852,8 +927,16 @@ ui.downloadZip.addEventListener('click', downloadChosen);
 
 ui.trim.addEventListener('click', () => {
   // 돌아가는 중에는 같은 단추가 '멈추기' 가 된다.
-  if (state.busy) state.stopTrim = true;
+  if (state.busy) state.stopWork = true;
   else trimSelected();
+});
+
+ui.cut.addEventListener('click', () => {
+  if (state.busy) state.stopWork = true;
+  else cutFront();
+});
+ui.cutAt.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !state.busy) cutFront();
 });
 
 ui.pickDir.addEventListener('click', async () => {

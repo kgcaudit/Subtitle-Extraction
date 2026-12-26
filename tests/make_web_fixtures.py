@@ -185,6 +185,45 @@ def main() -> None:
     command.append(str(many))
     subprocess.run(command, check=True)
 
+    # --- 덩어리가 여럿인 영상 (앞부분 자르기 시험용) ---
+    # 자르기는 덩어리 경계에서만 일어나므로, 덩어리가 하나뿐인 자료로는 아무것도
+    # 확인할 수 없다. 30초짜리로 만들어 여러 덩어리가 생기게 한다. 챕터도 넣어
+    # 두는데, 잘린 만큼 같이 당겨져야 하기 때문이다.
+    clips = FIXTURES / "clips.mkv"
+    for name, step in (("ko", 0), ("en", 1)):
+        (FIXTURES / f"cut_{name}.srt").write_text(
+            "".join(
+                f"{i + 1}\n00:00:{i * 5 + step:02d},000 --> 00:00:{i * 5 + step + 2:02d},000\n"
+                f"{name} {i + 1} ({i * 5 + step}s)\n\n"
+                for i in range(6)
+            ),
+            encoding="utf-8",
+        )
+    (FIXTURES / "cut_chapters.txt").write_text(
+        ";FFMETADATA1\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=10000\ntitle=첫째 장\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=10000\nEND=30000\ntitle=둘째 장\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=0x203040:s=160x90:d=30:r=5",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=30:sample_rate=8000",
+            "-i", str(FIXTURES / "cut_ko.srt"), "-i", str(FIXTURES / "cut_en.srt"),
+            "-i", str(FIXTURES / "cut_chapters.txt"),
+            "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s", "-map_chapters", "4",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-crf", "40",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "16k", "-c:s", "copy",
+            "-metadata:s:s:0", "language=kor", "-metadata:s:s:1", "language=eng",
+            "-metadata", "title=자르기 시험",
+            str(clips),
+        ],
+        check=True,
+    )
+    for leftover in ("cut_ko.srt", "cut_en.srt", "cut_chapters.txt"):
+        (FIXTURES / leftover).unlink()
+
     # --- 영상 안의 PGS 를 다시 뽑아 해독 (웹판이 보게 될 것과 같은 시각) ---
     muxed_sup = FIXTURES / "sample.muxed.sup"
     subprocess.run(

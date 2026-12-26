@@ -357,3 +357,19 @@ button:disabled { opacity: 0.5; cursor: default; }
   .actionbar .primary { padding: 13px 10px; }
   .actionbar #trim { padding: 13px 10px; }
 }
+
+/* --- 앞부분 잘라내기 --- */
+.hint { color: var(--muted); font-size: 0.9rem; margin: 0 0 10px; }
+.hint code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--ground); padding: 1px 5px; border-radius: 4px;
+}
+.cutrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.cutrow label { color: var(--muted); font-size: 0.9rem; white-space: nowrap; }
+.cutrow input {
+  flex: 1 1 6em; min-width: 5em; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--ink); font: inherit;
+}
+.cutrow input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cutrow button { flex: none; }
