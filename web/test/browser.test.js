@@ -1053,3 +1053,148 @@ test('MP4 도 앞부분을 잘라내면 길이가 줄고 자막이 당겨진다'
     assert.deepEqual(checked.starts, [0, 5, 10, 15], `자막 시각이 어긋납니다: ${checked.starts}`);
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
+
+/**
+ * 「이 파일에 뭐가 들었나」 — 1단계.
+ *
+ * 자막만 보여 주던 때와 달리 영상·소리·챕터·첨부·적힌 것까지 다 보여 준다.
+ * 여기서 못 박는 것은 **값이 맞나** 와 **종류가 색으로 갈리나** 둘이다.
+ */
+test('연 파일의 속을 다 보여 준다 — 트랙·챕터·첨부·적힌 것', { timeout: 120000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('loaded.mkv'));
+    await page.waitForFunction(() => !document.getElementById('insideSection').hidden,
+      { timeout: 30000 });
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+
+    assert.equal(await page.textContent('#fileTitle'), '속이 꽉 찬 시험본');
+    assert.match(await page.textContent('#fileFacts'), /^MKV · 0:06 · \d+KB$/);
+    assert.equal(await page.textContent('#fileParts'), '영상 1 · 소리 1 · 자막 2 · 챕터 3 · 첨부 2');
+    assert.match(await page.textContent('#fileMade'), /mkvmerge/);
+
+    // 트랙 줄. 이름·코덱·됨됨이가 한 줄에 같이 보여야 한다.
+    const rows = await page.evaluate(() => [...document.querySelectorAll('#partList .row')].map((row) => ({
+      kind: [...row.querySelector('.tile').classList].filter((name) => name !== 'tile').join(''),
+      title: row.querySelector('.row-title span').textContent,
+      detail: row.querySelector('.row-detail')?.textContent ?? '',
+      badges: [...row.querySelectorAll('.badge')].map((badge) => badge.textContent),
+    })));
+    assert.equal(rows.length, 4);
+    // **종류는 색으로 갈린다** — OLO 세계관의 못. 네 줄이 네 색이어야 한다.
+    assert.deepEqual(rows.map((row) => row.kind), ['video', 'audio', 'text', 'text']);
+    assert.deepEqual(rows.map((row) => row.title), ['본편 영상', '해설 음성', '한국어', 'English SDH']);
+    assert.match(rows[0].detail, /H\.264 · 160×90 · 10fps/);
+    assert.match(rows[1].detail, /AAC · 모노 · 8kHz/);
+    assert.deepEqual(rows[3].badges, ['영어', '청각 장애인용']);
+
+    // 챕터 — 시각과 이름.
+    assert.equal(await page.textContent('#chapterSummary'), '챕터 3개');
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('#chapterList .row')]
+        .map((row) => `${row.querySelector('.row-detail').textContent} ${row.querySelector('.row-title span').textContent}`)),
+      ['0:00 여는 장면', '0:02 가운데', '0:05 끝맺음'],
+    );
+
+    // 첨부 — 이름·종류·크기.
+    assert.equal(await page.textContent('#attachSummary'), '첨부 2개');
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('#attachList .row-title span')]
+        .map((node) => node.textContent)),
+      ['NotoSans.ttf', 'cover.png'],
+    );
+
+    // 적힌 것 — 통계(BPS·DURATION·_STATISTICS_*)는 걸러 내고 사람이 적은 것만.
+    assert.equal(await page.textContent('#tagSummary'), '적혀 있는 것 2가지');
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('#tagList .row-title')]
+        .map((node) => node.textContent)),
+      ['TITLE', 'ARTIST'],
+    );
+  });
+});
+
+test('그림 자막은 글자 자막과 다른 색으로 갈린다', { timeout: 120000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page) => {
+    await page.setInputFiles('#file', fixture('sample.mkv'));
+    await page.waitForFunction(() => document.querySelectorAll('#partList .row').length === 4,
+      { timeout: 30000 });
+    // 영상 · SRT · PGS · VobSub — 뒤 둘은 사진이라 다루는 법이 다르다.
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('#partList .tile')]
+        .map((tile) => [...tile.classList].filter((name) => name !== 'tile').join(''))),
+      ['video', 'text', 'picture', 'picture'],
+    );
+  });
+});
+
+test('첨부를 누르면 그 파일이 그대로 내려온다', { timeout: 120000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page) => {
+    await page.setInputFiles('#file', fixture('loaded.mkv'));
+    await page.waitForFunction(() => document.querySelectorAll('#attachList .row').length === 2,
+      { timeout: 30000 });
+    // 첨부 칸은 접혀 있다. 사람이 하듯 펼치고 누른다.
+    await page.click('#attachSummary');
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('#attachList .row:first-child button'),
+    ]);
+    assert.equal(download.suggestedFilename(), 'NotoSans.ttf');
+
+    const path = await download.path();
+    const bytes = readFileSync(path);
+    assert.equal(bytes.length, 20000, '글꼴이 통째로 내려오지 않았습니다');
+    // TrueType 의 머리 네 바이트.
+    assert.deepEqual([...bytes.subarray(0, 4)], [0x00, 0x01, 0x00, 0x00]);
+  });
+});
+
+test('챕터를 글과 FFMETADATA 두 꼴로 꺼낸다', { timeout: 120000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page) => {
+    await page.setInputFiles('#file', fixture('loaded.mkv'));
+    await page.waitForFunction(() => document.querySelectorAll('#chapterList .row').length === 3,
+      { timeout: 30000 });
+
+    const [asText] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() => document.getElementById('chapterText').click()),
+    ]);
+    assert.equal(asText.suggestedFilename(), 'loaded.chapters.txt');
+    assert.equal(
+      readFileSync(await asText.path(), 'utf8'),
+      '00:00:00.000\t여는 장면\n00:00:02.000\t가운데\n00:00:04.500\t끝맺음\n',
+    );
+
+    const [asMeta] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() => document.getElementById('chapterMeta').click()),
+    ]);
+    assert.equal(asMeta.suggestedFilename(), 'loaded.chapters.ffmetadata.txt');
+    const meta = readFileSync(await asMeta.path(), 'utf8');
+    assert.ok(meta.startsWith(';FFMETADATA1\n'), 'FFMETADATA 머리말이 없습니다');
+    // 끝 시각이 비어 있으면 ffmpeg 이 그 장을 건너뛴다. 다음 장의 시작으로 메운다.
+    assert.match(meta, /START=0\nEND=2000\ntitle=여는 장면/);
+    assert.match(meta, /START=4500\nEND=6144\ntitle=끝맺음/);
+  });
+});
+
+test('속을 못 읽는 파일에서는 그 칸을 아예 열지 않는다', { timeout: 120000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('sample.sup'));
+    await page.waitForFunction(() => document.querySelectorAll('#tracks .track').length === 1,
+      { timeout: 30000 });
+    // .sup 은 자막만 든 파일이라 그릇이랄 것이 없다. 빈 칸을 띄우지 않는다.
+    assert.equal(await page.evaluate(() => document.getElementById('insideSection').hidden), true);
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+  });
+});

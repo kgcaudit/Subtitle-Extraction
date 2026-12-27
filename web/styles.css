@@ -1,25 +1,143 @@
+/* OLO Workbench — OLO 세계관(kgcaudit/OLO-Design)을 준용한다.
+ *
+ * 세계관을 한 줄로: **흙빛 주황을 따뜻한 아이보리 위에, 모서리는 좁게, 그리고
+ * 종류는 밝기가 아니라 색(hue)으로 가린다.** 안드로이드 식구(Explorer · Player ·
+ * Cycle · eBook · Calendar)가 쓰는 바로 그 값을 쓴다 — 웹이 식구의 첫 번째
+ * 웹판이므로, 값을 새로 정하지 않고 받아 온다.
+ *
+ * 아래 토큰은 OLO-Design 의 `tokens/color.md` · `tokens/type-shape.md` ·
+ * `tokens/layout.md` 에서, 어두운 쪽은 Explorer 의 `ui/theme/Theme.kt`(DarkColors)
+ * 에서 그대로 옮겼다. **여기서 값을 바꾸지 않는다** — 세계관이 바뀌면 그쪽에서
+ * 먼저 바뀌고 이리로 흘러온다.
+ *
+ * 못 박은 것 둘:
+ *   · Material-You(기기 색을 따라가는 것)를 쓰지 않는다. 식구는 한 팔레트다.
+ *   · **알약 모양 단추를 쓰지 않는다.** 어느 단추든 10px — 타일·목록 줄과 같다.
+ */
+
 :root {
   color-scheme: light dark;
-  --ink: #17181c;
-  --muted: #61636b;
-  --line: #dcdee4;
-  --ground: #f7f8fa;
-  --card: #ffffff;
-  --accent: #2f5fd0;
-  --accent-ink: #ffffff;
-  --danger: #b3261e;
+
+  /* --- 브랜드 ------------------------------------------------------- */
+  --clay: #b95b3b;
+  --clay-light: #e8a183;
+  --stone: #6e5c50;
+  --stone-light: #d6c3b4;
+
+  /* --- 밝은 쪽 ------------------------------------------------------ */
+  --primary: #b95b3b;
+  --on-primary: #ffffff;
+  --primary-container: #f6e0d6;
+  --on-primary-container: #4a1e0c;
+  --secondary: #6e5c50;
+  --secondary-container: #efe6de;
+  --tertiary: #3e7f80;
+  --tertiary-container: #cde5e4;
+
+  --surface: #f7f4ef;
+  --on-surface: #1d1a16;
+  --surface-variant: #ece5dc;
+  --on-surface-variant: #574d45;
+  --outline: #8b7f74;
+  --outline-variant: #d6ccc1;
+
+  /* 사다리. Material 이 빈자리를 보라색으로 메우지 않도록 끝까지 적어 둔다. */
+  --surface-bright: #fbf9f5;
+  --surface-dim: #dfd8cc;
+  --container-lowest: #ffffff;
+  --container-low: #fcfaf6;
+  --container: #f3efe8;
+  --container-high: #ede8df;
+  --container-highest: #e7e1d6;
+
+  /* 빨강은 주황과 헷갈리지 않도록 자주 쪽으로 밀어 두었다. */
+  --error: #a50e2e;
+  --on-error: #ffffff;
+  --error-container: #f8dcda;
+  --on-error-container: #3b100b;
+
+  /* --- 일의 상태. 따뜻한 브랜드색으로 읽히지 않도록 일부러 차갑다. --- */
+  --running: #1273be;
+  --waiting: #7a6f65;
+  --paused: #9c7a0c;
+  --done: #1b7f4b;
+  --failed: #9e0c2b;
+  --progress-track: #dcd3c6;
+
+  /* --- 종류별 타일 색. **밝기가 아니라 색으로** 가린다. ------------- */
+  --tile-folder: #b95b3b;
+  --tile-archive: #8a6a3b;
+  --tile-image: #2e8b6b;
+  --tile-video: #6a5a9e;
+  --tile-audio: #b04a6a;
+  --tile-document: #55606b;
+  --tile-code: #3e7f80;
+  --tile-app: #4c7a3e;
+  --tile-other: #7a7168;
+
+  /* --- 모서리. 좁게. 알약은 없다. ----------------------------------- */
+  --r-xs: 6px;    /* 칩, 작은 곁들이 */
+  --r-sm: 10px;   /* 타일, 목록 줄, **모든 단추** */
+  --r-md: 14px;   /* 카드 */
+  --r-lg: 18px;   /* 시트, 큰 카드 */
+  --r-xl: 20px;   /* 대화창 */
+
+  /* --- 치수 --------------------------------------------------------- */
+  --touch: 48px;
+  --icon: 24px;
+  --topbar: 56px;
+  --margin: 16px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #e9eaee;
-    --muted: #9a9da6;
-    --line: #34363d;
-    --ground: #16171a;
-    --card: #1e2025;
-    --accent: #7ea2f0;
-    --accent-ink: #10131a;
-    --danger: #f2b8b5;
+    --primary: #e8a183;
+    --on-primary: #4a1e0c;
+    --primary-container: #8a3e22;
+    --on-primary-container: #fbe0d4;
+    --secondary: #d6c3b4;
+    --secondary-container: #52443a;
+    --tertiary: #86cfcf;
+    --tertiary-container: #2a5455;
+
+    --surface: #181613;
+    --on-surface: #e8e3da;
+    --surface-variant: #49423a;
+    --on-surface-variant: #cfc5b9;
+    --outline: #978c80;
+    --outline-variant: #49423a;
+
+    --surface-bright: #3d362e;
+    --surface-dim: #141210;
+    --container-lowest: #0f0e0b;
+    --container-low: #1c1a16;
+    --container: #211e1a;
+    --container-high: #2b2723;
+    --container-highest: #363029;
+
+    --error: #ffb0be;
+    --on-error: #5e001c;
+    --error-container: #7e2a24;
+    --on-error-container: #ffdad3;
+
+    --running: #7fc0f5;
+    --waiting: #938a80;
+    --paused: #e0be52;
+    --done: #6fd79b;
+    --failed: #ffb0be;
+    --progress-track: #39434d;
+
+    /* 어두운 쪽 타일은 밝은 쪽보다 **더 밝다** — 글리프가 늘 흰색이라
+     * 어두운 바탕 위에서도 흰 글리프가 떠 있어야 하기 때문이다. */
+    --tile-folder: #d1734f;
+    --tile-archive: #b08a54;
+    --tile-image: #3fa383;
+    --tile-video: #8a7ac0;
+    --tile-audio: #c96b88;
+    --tile-document: #6e7a86;
+    --tile-code: #55a0a1;
+    --tile-app: #69985a;
+    --tile-other: #938a80;
   }
 }
 
@@ -31,347 +149,558 @@
 
 body {
   margin: 0;
-  background: var(--ground);
-  color: var(--ink);
+  background: var(--surface);
+  color: var(--on-surface);
   font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif;
   /* 한글은 어절 단위로 줄을 바꿔야 읽기 좋다. */
   word-break: keep-all;
   overflow-wrap: break-word;
+  -webkit-text-size-adjust: 100%;
 }
 
-.page {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 24px 16px 48px;
-}
+/* --- 상단 띠 -------------------------------------------------------------
+ * 식구의 실행 아이콘이 '흙빛 바탕에 흰 먹붓 자국' 인 것과 같은 꼴로, 띠 하나를
+ * 흙빛으로 깔고 이름을 흰색으로 얹는다. 56px 은 식구가 쓰는 TopBarHeight. */
 
-h1 { font-size: 1.5rem; margin: 0 0 8px; }
-h2 { font-size: 1.05rem; margin: 28px 0 10px; }
-
-.lead { margin: 0 0 20px; color: var(--muted); }
-.foot { margin-top: 36px; color: var(--muted); font-size: 0.85rem; }
-
-/* --- 파일 고르기 --- */
-.drop {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: center;
-  justify-content: center;
-  min-height: 132px;
-  padding: 20px 16px;
-  text-align: center;
-  border: 2px dashed var(--line);
-  border-radius: 12px;
-  background: var(--card);
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-}
-.drop:hover, .drop:focus-visible { border-color: var(--accent); }
-.drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
-.drop-title { font-weight: 600; }
-.drop-note { color: var(--muted); font-size: 0.85rem; }
-.drop-empty, .drop-open {
-  display: flex; flex-direction: column; gap: 6px; align-items: center;
-}
-/* 파일 이름은 길다. 줄여 버리면 정작 무슨 파일인지 알 수 없으니 감싸서 다 보여 준다. */
-.drop-name {
-  font-weight: 600;
-  /* 한글 문장과 달리 파일 이름은 어디서든 잘려야 한다. */
-  word-break: break-all;
-}
-
-/* --- 진행 상태 --- */
-.status { margin: 12px 0 0; min-height: 1.6em; }
-.status.error { color: var(--danger); }
-
-/* 짝이 되는 파일을 더 기다리는 중 — 오류가 아니라 '다음 차례' 안내다. */
-.status.waiting {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-
-.bar {
-  height: 8px;
-  margin-top: 8px;
-  border-radius: 999px;
-  background: var(--line);
-  overflow: hidden;
-}
-.bar-fill {
-  height: 100%;
-  width: 0%;
-  background: var(--accent);
-  transition: width 0.2s ease;
-}
-
-/* --- 목록 --- */
-.tracks, .results { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-
-.track {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-}
-.track input { margin-top: 4px; flex: none; width: 18px; height: 18px; }
-.track-main { min-width: 0; }
-.track-title { font-weight: 600; }
-.track-note { color: var(--muted); font-size: 0.85rem; }
-.track.unsupported { opacity: 0.6; }
-
-.result {
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-}
-.result-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-}
-.result-name { font-weight: 600; word-break: break-all; }
-.result-count { color: var(--muted); font-size: 0.85rem; }
-/* 미리보기는 '시작 시각 | 대사' 두 칸이다. 글자 수로 자리를 맞추지 않고 칸으로
- * 나눠야, 대사가 접혀 내려가도 시각 칸 밑으로 흘러들지 않는다. */
-.preview {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  align-items: start;
-  gap: 4px 10px;
-  margin: 10px 0 0;
-  padding: 10px;
-  max-height: 180px;
-  overflow: auto;
-  border-radius: 8px;
-  background: var(--ground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.8rem;
-}
-.preview .at {
-  color: var(--muted);
-  white-space: nowrap;
-  /* 숫자 폭을 고르게 — 시각이 들쭉날쭉해 보이지 않는다. */
-  font-variant-numeric: tabular-nums;
-}
-/* 자막 한 개가 두 줄이면 그 줄바꿈은 그대로 살린다. 칸이 좁아 접힐 때는 한글답게
- * 어절 단위로 접고(keep-all), 한 낱말이 통째로 넘칠 때만 낱말 안에서 자른다. */
-.preview .line {
-  white-space: pre-wrap;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-
-/* --- 버튼 --- */
-button, .button {
-  font: inherit;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--ink);
-  padding: 10px 14px;
-  cursor: pointer;
-  text-decoration: none;
-  display: inline-block;
-}
-button:hover, .button:hover { border-color: var(--accent); }
-button:disabled { opacity: 0.5; cursor: default; }
-
-.primary {
-  margin-top: 14px;
-  width: 100%;
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: transparent;
-  font-weight: 600;
-  padding: 13px 16px;
-}
-
-@media (min-width: 560px) {
-  .primary { width: auto; min-width: 220px; }
-}
-
-/* --- 고급 설정 --- */
-.settings {
-  margin-top: 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-}
-.settings > summary {
-  padding: 10px 12px;
-  cursor: pointer;
-  font-size: 0.9rem;
-  color: var(--muted);
-}
-.settings-body {
-  display: grid;
-  gap: 10px;
-  padding: 0 12px 12px;
-}
-.settings-body label {
-  display: grid;
-  gap: 4px;
-  font-size: 0.9rem;
-}
-.settings-body select {
-  font: inherit;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--ground);
-  color: var(--ink);
-  max-width: 100%;
-}
-.settings-note { margin: 0; color: var(--muted); font-size: 0.8rem; }
-
-/* 트랙·결과 목록 위의 도구 줄. 트랙이 스물 몇 개씩 되면 하나씩 누를 수 없다. */
-.toolbar {
-  display: flex; align-items: center; gap: 8px;
-  flex-wrap: wrap; margin-bottom: 10px;
-}
-.toolbar .spacer { flex: 1 1 auto; }
-.toolbar .count { color: var(--muted); font-size: 0.9rem; }
-.toolbar button { padding: 6px 12px; font-size: 0.9rem; }
-
-/* 언어별 빠른 선택. 한 번 누르면 그 언어를 전부 켜고, 다시 누르면 전부 끈다. */
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.chips button {
-  padding: 5px 10px; font-size: 0.85rem; border-radius: 999px;
-}
-.chips button[aria-pressed="true"] {
-  border-color: var(--accent); color: var(--accent); font-weight: 600;
-}
-
-.result input[type="checkbox"] { margin-right: 10px; flex: none; width: 18px; height: 18px; }
-.result-head { align-items: center; }
-
-/* --- 화면을 따라다니는 실행 막대 -------------------------------------------
- *
- * 자막이 28개인 파일에서는 추출 단추가 목록 맨 끝에 있어, 작은 폰에서 4화면을
- * 내려가야 닿았다. 누른 뒤에도 진행 막대는 페이지 맨 위에 있어 아무 일도 일어나지
- * 않는 것처럼 보였다. 그래서 '몇 개 골랐는지 + 단추 + 진행' 을 한 막대에 모아
- * 화면 아래에 붙여 둔다.
- *
- * position: fixed 가 아니라 sticky 다. 제 구역(트랙 목록/결과 목록) 안에서만
- * 붙어 다니므로, 자막이 서너 개여서 목록이 한 화면에 들어오면 아무 일도 하지
- * 않는다 — 지금까지와 똑같이 보인다. 결과 막대와 자리를 다툴 일도 없다.
- * 구역이 겹치지 않으니 두 막대도 겹치지 않는다.
- *
- * 아이폰 홈 인디케이터 여백은 따로 두지 않는다. viewport-fit=cover 를 쓰지
- * 않으므로 iOS 가 화면 자체를 안전 영역 안으로 줄여 주고, env(safe-area-inset-*)
- * 는 0 이 된다. 넣어 봐야 아무 값도 더하지 않는다.
- */
-.actionbar {
+.topbar {
   position: sticky;
-  bottom: 0;
-  z-index: 5;
-  /* 페이지 좌우 여백(16px)만큼 넓혀 화면 끝까지 닿게 한다. */
-  margin: 8px -16px 0;
-  padding: 10px 16px;
-  background: var(--ground);
-  border-top: 1px solid var(--line);
-}
-.actionbar-row {
+  top: 0;
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: 12px;
+  min-height: var(--topbar);
+  padding: 0 var(--margin);
+  background: var(--clay);
+  color: #fff;
 }
-.actionbar .count {
-  color: var(--muted);
-  font-size: 0.9rem;
-  white-space: nowrap;
+
+@media (prefers-color-scheme: dark) {
+  /* 어두운 쪽에서 띠까지 밝은 흙빛이면 화면에서 혼자 튄다. 한 단 낮춘다. */
+  .topbar { background: #8a3e22; }
 }
-.actionbar .primary {
+
+.topbar-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.topbar-mark svg { width: 20px; height: 20px; display: block; }
+
+.topbar h1 {
   margin: 0;
-  flex: 1 1 auto;
+  font-size: 19px;      /* titleLarge */
+  line-height: 25px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
-/* 돌아가는 동안 막대 위쪽에 가는 진행선을 그린다. 위로 올라가지 않아도 보인다. */
-.actionbar-bar {
-  height: 3px;
-  margin: -10px -16px 9px;
-  background: var(--line);
-  overflow: hidden;
-}
-.actionbar-fill {
-  height: 100%;
-  width: 0%;
-  background: var(--accent);
-  transition: width 0.2s ease;
+.topbar .build {
+  margin: 0 0 0 auto;
+  font-size: 12px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
 }
 
-@media (min-width: 560px) {
-  .actionbar { margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
-  .actionbar-bar { margin-left: 0; margin-right: 0; }
-  .actionbar .primary { flex: 0 0 auto; }
-  .actionbar .count { flex: 1 1 auto; }
+/* --- 바탕 틀 ------------------------------------------------------------ */
+
+.page {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: var(--margin) var(--margin) 96px;
 }
 
-/* --- 저장 위치 --- */
-.saveto {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  margin: 0 0 10px;
-  color: var(--muted); font-size: 0.9rem;
+.lead {
+  margin: 0 0 var(--margin);
+  color: var(--on-surface-variant);
 }
-.saveto strong { color: var(--ink); word-break: break-all; }
-.saveto button { padding: 6px 12px; font-size: 0.9rem; }
 
-/* --- 자막 종류 표시 (강제 · 청각장애인용 …) --- */
+/* 상단 띠가 붙박이라, 칸으로 건너뛰면 띠 밑에 깔려 머리글이 가려진다 —
+ * 실제로 '전체 선택' 단추가 띠에 먹혔다. 띠 높이만큼 비켜 세운다. */
+section { scroll-margin-top: calc(var(--topbar) + 8px); }
+
+h2 {
+  margin: 28px 0 10px;
+  font-size: 20px;      /* headlineSmall */
+  line-height: 26px;
+  font-weight: 650;
+}
+
+h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--on-surface-variant);
+  letter-spacing: 0.01em;
+}
+
+.hint, .note {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--on-surface-variant);
+}
+
+code {
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  background: var(--container-high);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92em;
+}
+
+/* --- 파일 받는 자리 ----------------------------------------------------- */
+
+.drop {
+  display: block;
+  padding: 24px var(--margin);
+  border: 2px dashed var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--container-low);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.drop:hover, .drop:focus-within { border-color: var(--primary); background: var(--container); }
+.drop.over { border-color: var(--primary); background: var(--primary-container); }
+.drop.loaded { border-style: solid; text-align: left; }
+
+.drop-empty, .drop-open { display: grid; gap: 4px; }
+
+.drop-title { font-size: 17px; font-weight: 600; }
+
+.drop-name {
+  font-size: 17px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.drop-note { font-size: 13px; color: var(--on-surface-variant); }
+
+/* --- 단추. 어느 것이든 10px. 알약은 쓰지 않는다. ------------------------ */
+
+button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: var(--container-lowest);
+  color: var(--on-surface);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+button:hover:not(:disabled) { background: var(--container-high); }
+button:active:not(:disabled) { background: var(--container-highest); }
+button:disabled { opacity: 0.45; cursor: default; }
+
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
+summary:focus-visible, .drop:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+button.primary {
+  min-height: var(--touch);
+  padding: 0 20px;
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 650;
+}
+
+button.primary:hover:not(:disabled) { background: #a34e31; }
+button.primary:active:not(:disabled) { background: #8a3e22; }
+
+@media (prefers-color-scheme: dark) {
+  button.primary:hover:not(:disabled) { background: #f0b298; }
+  button.primary:active:not(:disabled) { background: #f6c6b1; }
+}
+
+button.danger { border-color: var(--error); color: var(--error); }
+button.danger:hover:not(:disabled) { background: var(--error-container); }
+
+/* --- 종류 타일: OLO 의 못. 색이 먼저 읽히고 글리프가 뒤따른다. --------- */
+
+.tile {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: var(--r-sm);
+  background: var(--tile-other);
+}
+
+.tile svg { width: var(--icon); height: var(--icon); display: block; }
+
+.tile.video { background: var(--tile-video); }
+.tile.audio { background: var(--tile-audio); }
+.tile.text { background: var(--tile-document); }
+.tile.picture { background: var(--tile-image); }
+.tile.chapters { background: var(--tile-code); }
+.tile.attachment { background: var(--tile-archive); }
+.tile.other { background: var(--tile-other); }
+
+.tile.small { width: 28px; height: 28px; border-radius: var(--r-xs); }
+.tile.small svg { width: 18px; height: 18px; }
+
+/* --- 카드와 목록 -------------------------------------------------------- */
+
+.card {
+  padding: var(--margin);
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--container-low);
+}
+
+.card + .card { margin-top: 10px; }
+
+.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--touch);
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: var(--container-lowest);
+}
+
+.row-main { flex: 1; min-width: 0; }
+
+.row-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+
+.row-detail {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 자막 트랙 줄. 고르는 것이라 통째로 누를 수 있어야 한다. */
+.tracks, .results { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+
+.track, .result {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: var(--container-lowest);
+}
+
+.track { cursor: pointer; }
+.track:hover { background: var(--container); }
+.track:has(input:checked) { border-color: var(--primary); background: var(--primary-container); }
+.result:has(input:checked) { border-color: var(--primary); background: var(--primary-container); }
+
+.track input[type="checkbox"], .result input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 12px 0 0;
+  flex: none;
+  accent-color: var(--primary);
+}
+
+.track-main, .result-body { flex: 1; min-width: 0; }
+
+.track-title, .result-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.track-given {
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--on-surface);
+}
+
+.track-note, .result-meta {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+
+/* 아직 못 다루는 자막. 고를 수 없다는 것이 한눈에 보여야 한다. */
+.track.unsupported { opacity: 0.6; cursor: default; }
+.track.unsupported:hover { background: var(--container-lowest); }
+
+/* 줄 안의 작은 타일은 첫 줄에 맞춘다 — 가운데로 두면 이름 두 줄짜리에서 뜬다. */
+.track > .tile { margin-top: 8px; }
+
+/* --- 쪽지(깃발·언어 따위) ----------------------------------------------- */
+
 .badge {
   display: inline-block;
   padding: 1px 7px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--ground);
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 500;
-  vertical-align: 2px;
+  border-radius: var(--r-xs);
+  background: var(--secondary-container);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
   white-space: nowrap;
 }
-/* 만든 사람이 붙여 둔 트랙 이름. 우리 설명과 섞이지 않게 따옴표로 묶는다. */
-.track-given {
-  color: var(--ink);
-  font-size: 0.85rem;
-}
-.track-given::before { content: '“'; }
-.track-given::after { content: '”'; }
 
-/* 영상에서 빼기 — 추출 옆의 곁들이 단추. 좁은 화면에서 자리를 많이 뺏지 않게 한다. */
-.actionbar #trim { flex: none; padding: 13px 14px; white-space: nowrap; }
-
-/* 가장 좁은 폰(360픽셀)에서는 '빼기' 까지 한 줄에 들어가지 않아 단추 글씨가
- * 두 줄로 접힌다. 글자와 여백을 조금씩 줄여 한 줄을 지킨다. */
-@media (max-width: 380px) {
-  .actionbar-row { gap: 8px; }
-  .actionbar .count { font-size: 0.8rem; }
-  .actionbar .primary { padding: 13px 10px; }
-  .actionbar #trim { padding: 13px 10px; }
+.badge.on { background: var(--primary-container); color: var(--on-primary-container); }
+.badge.cool { background: var(--tertiary-container); color: var(--tertiary); }
+@media (prefers-color-scheme: dark) {
+  .badge.cool { color: var(--on-primary-container); }
 }
 
-/* --- 앞부분 잘라내기 --- */
-.hint { color: var(--muted); font-size: 0.9rem; margin: 0 0 10px; }
-.hint code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  background: var(--ground); padding: 1px 5px; border-radius: 4px;
-}
-.cutrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
-.cutrow label { color: var(--muted); font-size: 0.9rem; white-space: nowrap; }
-.cutrow input {
-  flex: 1 1 6em; min-width: 5em; padding: 10px 12px;
-  border: 1px solid var(--line); border-radius: 8px;
-  background: var(--card); color: var(--ink); font: inherit;
-}
-.cutrow input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.cutrow button { flex: none; }
+/* --- 연장 줄 ------------------------------------------------------------ */
 
-.build { font-size: 0.8rem; opacity: 0.7; margin-top: 4px; }
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.toolbar .spacer { flex: 1; }
+
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+
+.chips button {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: var(--r-xs);
+  font-size: 14px;
+}
+
+.chips button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-weight: 650;
+}
+
+/* --- 하는 중 ------------------------------------------------------------ */
+
+.status {
+  margin: 10px 0 0;
+  min-height: 1.6em;
+  font-size: 15px;
+  color: var(--on-surface-variant);
+}
+
+.status.failed { color: var(--failed); font-weight: 600; }
+.status.done { color: var(--done); }
+
+.bar, .actionbar-bar {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: var(--progress-track);
+  overflow: hidden;
+}
+
+.bar-fill, .actionbar-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--running);
+  transition: width 0.2s;
+}
+
+/* --- 화면을 따라다니는 막대 ---------------------------------------------
+ * 자막이 28개인 파일에서는 목록 끝까지(작은 폰에서 4화면) 내려가야 단추가
+ * 나왔다. 목록이 한 화면에 들어오면 sticky 가 할 일이 없어 그대로 보인다. */
+
+.actionbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin-top: 10px;
+  padding: 10px 0 max(10px, env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, transparent, var(--surface) 22%);
+}
+
+/* 화면 바닥에 아예 붙여 둔 막대.
+ *
+ * sticky 는 **제 칸 안에서만** 붙는다. 그 칸이 화면 아래에 있으면 막대도 화면
+ * 밖이다. 「이 파일에 뭐가 들었나」가 위에 생기면서 자막 칸이 한참 아래로
+ * 밀려, 맨 위에서는 추출 단추가 아예 안 보이게 됐다 — 시험이 바로 잡아냈다.
+ *
+ * 그래서 '지금 할 일' 을 가진 막대 하나만 화면에 붙인다. 둘을 한꺼번에 붙이면
+ * 서로 포개진다. */
+.actionbar.docked {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
+  margin: 0;
+  padding: 10px var(--margin) max(10px, env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, transparent, var(--surface) 28%);
+}
+
+.actionbar.docked .actionbar-row, .actionbar.docked .actionbar-bar {
+  max-width: 948px;         /* 980 - 좌우 여백 */
+  margin-inline: auto;
+}
+
+.actionbar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--container-lowest);
+}
+
+.actionbar-row .count {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- 접는 칸 ------------------------------------------------------------ */
+
+.settings, .fold {
+  margin-top: 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--container-low);
+  overflow: hidden;
+}
+
+.settings > summary, .fold > summary {
+  min-height: var(--touch);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--margin);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings > summary::marker, .fold > summary::marker { color: var(--outline); }
+
+.settings-body, .fold-body {
+  padding: 0 var(--margin) var(--margin);
+  display: grid;
+  gap: 12px;
+}
+
+.settings-body label, .field {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--on-surface-variant);
+}
+
+.settings-note { margin: 0; font-size: 13px; color: var(--on-surface-variant); }
+
+select, input[type="text"] {
+  min-height: var(--touch);
+  padding: 0 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: var(--container-lowest);
+  color: var(--on-surface);
+  font: inherit;
+  font-size: 15px;
+}
+
+input[type="text"] { font-variant-numeric: tabular-nums; }
+
+/* --- 한 줄짜리 입력 + 단추 ---------------------------------------------- */
+
+.cutrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cutrow label { font-size: 14px; color: var(--on-surface-variant); }
+.cutrow input { width: 128px; flex: none; }
+
+.saveto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: var(--on-surface-variant);
+}
+
+.results a { color: var(--primary); }
+
+.preview {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  background: var(--container);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+  max-height: 7.5em;
+  overflow: hidden;
+}
+
+/* --- 빈 자리 ------------------------------------------------------------ */
+
+.empty {
+  padding: 20px var(--margin);
+  border: 1px dashed var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--container-low);
+  color: var(--on-surface-variant);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* --- 맨 아래 ------------------------------------------------------------ */
+
+.foot {
+  margin-top: 32px;
+  padding-top: var(--margin);
+  border-top: 1px solid var(--outline-variant);
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+
+.foot p { margin: 0 0 4px; }
+.foot .build { font-variant-numeric: tabular-nums; }
+
+/* --- 넓은 화면 -----------------------------------------------------------
+ * 600px 은 식구가 쓰는 단 하나의 너비 분기점(WideBreakpoint)이다. 여기부터는
+ * '세워 든 폰' 이 아니라 '진짜 넓은 바닥' 으로 친다. */
+
+@media (min-width: 600px) {
+  .page { padding: 24px 24px 96px; }
+  .drop { padding: 32px 24px; }
+  .summary-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .summary-grid .card + .card { margin-top: 0; }
+  .cutrow input { width: 160px; }
+}

@@ -21,6 +21,10 @@ import { planTrim, trimmedBlob, writeTrimmed } from './mkvTrim.js';
 import { cutBlob, formatTime, parseTime, planCut, writeCut } from './mkvCut.js';
 import { mp4CutBlob, planMp4Cut, writeMp4Cut } from './mp4Cut.js';
 import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from './label.js';
+// parts.js 에도 trackBadges 가 있다(종류 타일용). 이름이 겹치니 통째로 들여온다.
+import * as parts from './parts.js';
+import { attachmentBlob, readStructure } from './structure.js';
+import { chaptersAsFfmetadata, chaptersAsText } from './chapters.js';
 import {
   canPickFolder, loadFolder, rememberFolder, forgetFolder,
   pickFolder, ensureWritable, writeFiles,
@@ -73,6 +77,24 @@ const ui = {
   build: document.getElementById('build'),
   cutRow: document.getElementById('cutRow'),
   cutWhy: document.getElementById('cutWhy'),
+  topMark: document.getElementById('topMark'),
+  insideSection: document.getElementById('insideSection'),
+  fileTitle: document.getElementById('fileTitle'),
+  fileFacts: document.getElementById('fileFacts'),
+  fileParts: document.getElementById('fileParts'),
+  fileMade: document.getElementById('fileMade'),
+  partList: document.getElementById('partList'),
+  chapterFold: document.getElementById('chapterFold'),
+  chapterSummary: document.getElementById('chapterSummary'),
+  chapterList: document.getElementById('chapterList'),
+  chapterText: document.getElementById('chapterText'),
+  chapterMeta: document.getElementById('chapterMeta'),
+  attachFold: document.getElementById('attachFold'),
+  attachSummary: document.getElementById('attachSummary'),
+  attachList: document.getElementById('attachList'),
+  tagFold: document.getElementById('tagFold'),
+  tagSummary: document.getElementById('tagSummary'),
+  tagList: document.getElementById('tagList'),
 };
 
 /** 그림 자막 인식 설정. 측정해 보면 자료에 따라 최선이 달라 고를 수 있게 했다. */
@@ -99,6 +121,7 @@ const state = {
   // DVD 자막(.idx/.sub)은 하나씩 와도 되도록, 먼저 온 것을 들고 있는다.
   held: { indexFile: null, mainFile: null },
   tracks: [],
+  structure: null,
   container: null,
   context: {},
   selected: new Set(),
@@ -194,6 +217,79 @@ function fileSize(bytes) {
 }
 
 /**
+ * 「이 파일에 뭐가 들었나」를 그린다.
+ *
+ * 자막만 찾던 때와 달리 영상·소리·챕터·첨부·적힌 것까지 다 보여 준다. 구조만
+ * 읽으므로 기가바이트짜리 영상에서도 몇 킬로바이트만 읽는다 — 실측 790KB
+ * 파일에서 2.6KB.
+ *
+ * 자막 트랙 찾기와 따로 파일을 읽는다. 같은 자리를 두 번 읽는 셈이지만 둘 다
+ * 수 킬로바이트라, 모듈을 섞어 묶는 쪽이 더 비싸다.
+ */
+async function showInside(file) {
+  state.structure = null;
+  ui.insideSection.hidden = true;
+  if (!file) return;
+
+  let structure;
+  try {
+    structure = await readStructure(file);
+  } catch {
+    // 속을 못 읽는 것(그림 자막 파일 따위)은 잘못이 아니다. 그 칸만 접는다.
+    return;
+  }
+  state.structure = structure;
+
+  ui.fileTitle.textContent = structure.title || file.name;
+  ui.fileFacts.textContent = parts.fileSummary(structure);
+  ui.fileParts.textContent = parts.partsSummary(structure);
+
+  const made = structure.writingApp || structure.muxingApp;
+  ui.fileMade.hidden = !made;
+  if (made) ui.fileMade.textContent = `만든 프로그램: ${made}`;
+
+  parts.renderTracks(structure.tracks, ui.partList);
+
+  ui.chapterFold.hidden = structure.chapters.length === 0;
+  if (structure.chapters.length) {
+    ui.chapterSummary.textContent = `챕터 ${structure.chapters.length}개`;
+    parts.renderChapters(structure.chapters, ui.chapterList);
+  }
+
+  ui.attachFold.hidden = structure.attachments.length === 0;
+  if (structure.attachments.length) {
+    ui.attachSummary.textContent = `첨부 ${structure.attachments.length}개`;
+    parts.renderAttachments(structure.attachments, ui.attachList, (entry) => {
+      saveBlob(attachmentBlob(file, entry), entry.name || 'attachment.bin');
+    });
+  }
+
+  const tags = parts.usefulTags(structure.tags);
+  ui.tagFold.hidden = tags.length === 0;
+  if (tags.length) {
+    ui.tagSummary.textContent = `적혀 있는 것 ${tags.length}가지`;
+    parts.renderTags(tags, ui.tagList);
+  }
+
+  ui.insideSection.hidden = false;
+}
+
+/** 연 파일의 이름에서 확장자를 뗀다 — 꺼낸 것에 같은 이름을 붙이려고. */
+function baseName(name) {
+  return (name || 'video').replace(/\.[^.]+$/, '');
+}
+
+function downloadChapters(kind) {
+  const structure = state.structure;
+  if (!structure?.chapters.length) return;
+  const text = kind === 'meta'
+    ? chaptersAsFfmetadata(structure.chapters, structure.durationMs)
+    : chaptersAsText(structure.chapters);
+  const suffix = kind === 'meta' ? '.chapters.ffmetadata.txt' : '.chapters.txt';
+  saveBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), baseName(structure.name) + suffix);
+}
+
+/**
  * 지금 연 파일이 무엇인지 드롭 칸에 적는다.
  *
  * 이게 없으면 화면만 봐서는 어느 영상에서 뽑은 자막인지 알 수가 없다. 상태 글에
@@ -243,6 +339,10 @@ function renderTracks() {
       setBusy(state.busy);
     });
 
+    // 종류 타일. 그림 자막과 글자 자막은 **다룰 수 있는 일이 다르므로**
+    // 색으로 갈라 둔다 — 「이 파일에 뭐가 들었나」 쪽과 같은 색이다.
+    const kindTile = parts.tile(isBitmap(track) ? 'picture' : 'text', { small: true });
+
     const main = document.createElement('div');
     main.className = 'track-main';
     const title = document.createElement('div');
@@ -275,10 +375,11 @@ function renderTracks() {
         : '글자 자막 — 바로 변환됩니다';
 
     main.append(note);
-    item.append(checkbox, main);
+    item.append(checkbox, kindTile, main);
     ui.tracks.append(item);
   }
   ui.trackSection.hidden = state.tracks.length === 0;
+  dockBars();
   renderLanguageChips();
   updateTrackCount();
 }
@@ -464,6 +565,7 @@ function addResult(fileName, cues) {
   item.append(head, preview);
   ui.results.append(item);
   ui.resultSection.hidden = false;
+  dockBars();
   updateResultCount();
 }
 
@@ -589,12 +691,27 @@ function saveBlob(blob, fileName) {
   link.click();
 }
 
+/**
+ * 바닥에 붙일 막대를 하나만 고른다.
+ *
+ * 결과가 나와 있으면 '받기' 가 지금 할 일이고, 아니면 '추출' 이 지금 할 일이다.
+ * 둘 다 붙이면 서로 포개진다.
+ */
+function dockBars() {
+  const showingResults = !ui.resultSection.hidden;
+  const trackBar = ui.trackSection.querySelector('.actionbar');
+  const resultBar = ui.resultSection.querySelector('.actionbar');
+  trackBar?.classList.toggle('docked', !showingResults && !ui.trackSection.hidden);
+  resultBar?.classList.toggle('docked', showingResults);
+}
+
 function clearResults() {
   for (const url of state.objectUrls) URL.revokeObjectURL(url);
   state.objectUrls = [];
   state.results = [];
   ui.results.replaceChildren();
   ui.resultSection.hidden = true;
+  dockBars();
   updateResultCount();
 }
 
@@ -652,9 +769,11 @@ async function openFile(file, indexText = null, indexName = null) {
   state.indexText = indexText;
   showOpenedFile(file, indexName);
   state.tracks = [];
+  state.structure = null;
   state.selected = new Set();
   clearResults();
   ui.trackSection.hidden = true;
+  ui.insideSection.hidden = true;
   setBusy(true);
   say(`${file.name} — 자막 트랙을 찾는 중…`);
 
@@ -665,6 +784,7 @@ async function openFile(file, indexText = null, indexName = null) {
     state.context = context;
     renderCutSection();
     ui.openMeta.textContent = `${fileSize(file.size)}${formatNote(container, file.name)}`;
+    await showInside(file);
 
     // 트랙이 몇 개 없으면 다 켜 두는 게 편하다. 스물 몇 개씩 되는 영화도 있는데
     // 그때 전부 켜 두면 누르는 순간 필요 없는 것까지 다 뽑는다.
@@ -1007,6 +1127,11 @@ ui.selectNone.addEventListener('click', () => setAllTracks(false));
 ui.resultAll.addEventListener('click', () => setAllResults(true));
 ui.resultNone.addEventListener('click', () => setAllResults(false));
 ui.downloadZip.addEventListener('click', downloadChosen);
+ui.chapterText.addEventListener('click', () => downloadChapters('text'));
+ui.chapterMeta.addEventListener('click', () => downloadChapters('meta'));
+
+// 상단 띠의 표식. 식구의 그림첩에 있는 글리프를 그대로 쓴다.
+ui.topMark.append(parts.tile('video').firstChild);
 
 ui.trim.addEventListener('click', () => {
   // 돌아가는 중에는 같은 단추가 '멈추기' 가 된다.

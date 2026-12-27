@@ -3,18 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Subtitle Extraction</title>
+<title>OLO Workbench</title>
+<meta name="theme-color" content="#b95b3b">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+
+<!-- 상단 띠. 식구(OLO Explorer·Player·Cycle·eBook·Calendar)의 실행 아이콘이
+     '흙빛 바탕에 흰 자국' 인 것과 같은 꼴을 띠 하나로 옮겼다. 표식 자리의
+     글리프는 식구의 그림첩에 이미 있는 것을 쓴다 — 이 앱만의 실행 아이콘을
+     새로 그리는 것은 디자인 세션이 할 일이지 여기서 할 일이 아니다. -->
+<header class="topbar">
+  <span class="topbar-mark" id="topMark" aria-hidden="true"></span>
+  <h1>OLO Workbench</h1>
+  <!-- 올릴 때 판 번호로 바뀐다. 화면만 보고도 어느 판인지 알 수 있어야,
+       캐시에 묵은 판이 남아 생기는 문제를 금방 가려낼 수 있다. -->
+  <p class="build">판 <span id="build">개발중</span></p>
+</header>
+
 <main class="page">
-  <header class="head">
-    <h1>Subtitle Extraction</h1>
-    <p class="lead">
-      영상에 들어 있는 자막을 SRT 파일로 뽑습니다. 자막이 그림으로 들어 있으면
-      글자로 읽어 냅니다. <strong>영상은 이 기기 밖으로 나가지 않습니다.</strong>
-    </p>
-  </header>
+  <p class="lead">
+    영상 파일을 열어 <strong>속에 든 것을 다 보여 주고</strong>, 자막·소리·첨부를
+    꺼내고, 트랙과 길이를 고칩니다. <strong>파일은 이 기기 밖으로 나가지 않습니다.</strong>
+  </p>
 
   <section>
     <label class="drop" id="drop" for="file">
@@ -73,8 +84,54 @@
     </details>
   </section>
 
+  <!-- 「이 파일에 뭐가 들었나」 — 연 파일의 속을 통째로 보여 준다.
+       구조만 읽으므로 기가바이트짜리 영상에서도 몇 킬로바이트만 읽는다. -->
+  <section id="insideSection" hidden>
+    <h2>이 파일에 뭐가 들었나</h2>
+
+    <div class="card" id="fileCard">
+      <div class="row-title">
+        <span id="fileTitle"></span>
+      </div>
+      <div class="row-detail" id="fileFacts"></div>
+      <div class="row-detail" id="fileParts"></div>
+      <p class="hint" id="fileMade" hidden></p>
+    </div>
+
+    <h3>트랙</h3>
+    <ul class="rows" id="partList"></ul>
+
+    <details class="fold" id="chapterFold" hidden>
+      <summary id="chapterSummary">챕터</summary>
+      <div class="fold-body">
+        <ul class="rows" id="chapterList"></ul>
+        <div class="toolbar">
+          <span class="spacer"></span>
+          <button id="chapterText" type="button">글로 받기</button>
+          <button id="chapterMeta" type="button" title="ffmpeg 이 바로 읽는 꼴입니다">FFMETADATA 로 받기</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="fold" id="attachFold" hidden>
+      <summary id="attachSummary">첨부</summary>
+      <div class="fold-body">
+        <ul class="rows" id="attachList"></ul>
+        <p class="hint">글꼴은 자막을 원래 모양대로 보려 할 때 쓰입니다. 표지 그림은 그냥 그림입니다.</p>
+      </div>
+    </details>
+
+    <details class="fold" id="tagFold" hidden>
+      <summary id="tagSummary">적혀 있는 것</summary>
+      <div class="fold-body">
+        <ul class="rows" id="tagList"></ul>
+        <p class="hint">통계(비트율·프레임 수 같은 것)는 걸러 냈습니다. 사람이 적어 둔 것만 보여 줍니다.</p>
+      </div>
+    </details>
+  </section>
+
   <section id="trackSection" hidden>
-    <h2>자막 트랙</h2>
+    <h2>자막 꺼내기</h2>
     <div class="toolbar">
       <span class="spacer"></span>
       <button id="selectAll" type="button">전체 선택</button>
@@ -140,9 +197,7 @@
     <p>
       처리는 전부 이 브라우저 안에서 이뤄집니다. 파일을 서버로 올리지 않습니다.
     </p>
-    <!-- 올릴 때 판 번호로 바뀐다. 화면만 보고도 어느 판인지 알 수 있어야,
-         캐시에 묵은 판이 남아 생기는 문제를 금방 가려낼 수 있다. -->
-    <p class="build">판 <span id="build">개발중</span></p>
+    <p>OLO 식구 — 한 팔레트, 한 모양새. 디자인은 <code>kgcaudit/OLO-Design</code> 을 따릅니다.</p>
   </footer>
 </main>
 
