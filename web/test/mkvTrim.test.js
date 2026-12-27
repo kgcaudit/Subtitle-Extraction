@@ -68,7 +68,7 @@ test('Void 의 크기 칸이 담은 값이 실제 본문 길이와 같다', () =
 });
 
 test('뺄 자막이 없으면 거절한다', async () => {
-  await assert.rejects(() => planTrim(load('many.mkv'), []), /자막/);
+  await assert.rejects(() => planTrim(load('many.mkv'), []), /트랙/);
 });
 
 test('결과는 원본과 크기가 같고, 뺀 트랙만 사라진다', async () => {
@@ -194,4 +194,33 @@ test('Blob 은 원본을 읽지 않고 조각으로 참조만 한다', async () 
   // 덮는 자리마다 앞뒤로 갈리므로, 조각 수는 자리 수를 넘지 않는다.
   assert.ok(touched.length <= plan.patches.length + 1);
   assert.ok(touched.length > 1, '조각이 하나뿐이면 통째로 베낀 것이다');
+});
+
+/**
+ * 고칠 곳이 아주 많을 때 — 영화에서 소리 트랙을 빼면 20만 군데다.
+ *
+ * 조각으로 엮으면 브라우저가 못 읽으므로 덩이째 읽어 고친다. 두 길의 결과는
+ * 바이트까지 같아야 한다. 덩이 경계(8MB)에 걸친 고침과 빼기·끼우기를 섞는다.
+ */
+test('촘촘한 고침은 덩이째 고치되 결과가 같다', async () => {
+  const { COPY_CHUNK, editedBlob, solidBlob } = await import('../src/mkvEdit.js');
+  const size = COPY_CHUNK * 2 + 12345;
+  const source = new Uint8Array(size);
+  for (let i = 0; i < size; i += 1) source[i] = (i * 31 + (i >> 11)) & 0xff;
+  const file = new File([source], 'x.mkv');
+
+  const edits = [];
+  for (let at = 100; at < size - 5000; at += 4001) {
+    edits.push({ start: at, length: 9, bytes: new Uint8Array(9).fill(0xec) });
+  }
+  edits.splice(5, 0, { start: 2000 + 100 + 4001 * 4, length: 50, bytes: new Uint8Array(0) });
+  const across = edits.findIndex((edit) => edit.start > COPY_CHUNK);
+  const from = edits[across - 1].start + 9;
+  edits.splice(across, 0, { start: from, length: edits[across].start - from, bytes: new Uint8Array(77).fill(1) });
+  edits.push({ start: size, length: 0, bytes: new Uint8Array([1, 2, 3]) });
+
+  assert.ok(edits.length > 2500);
+  const bytesOf = async (blob) => Buffer.from(await blob.arrayBuffer());
+  const want = await bytesOf(editedBlob(file, edits));
+  assert.ok((await bytesOf(await solidBlob(file, edits))).equals(want));
 });

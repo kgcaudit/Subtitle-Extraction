@@ -75,6 +75,7 @@ const ID = {
   CHAPTERS: 0x1043a770,
   EDITION_ENTRY: 0x45b9,
   EDITION_FLAG_HIDDEN: 0x45bd,
+  EDITION_FLAG_ORDERED: 0x45dd,
   CHAPTER_ATOM: 0xb6,
   CHAPTER_UID: 0x73c4,
   CHAPTER_TIME_START: 0x91,
@@ -522,31 +523,51 @@ function readAudio(body, element) {
 function readChapters(body) {
   const chapters = [];
   if (!body) return chapters;
+  let editions = 0;
   for (const edition of iterateElements(body)) {
     if (edition.id !== ID.EDITION_ENTRY) continue;
+    editions += 1;
     const editionEnd = edition.dataStart + edition.dataSize;
     for (const atom of iterateElements(body, edition.dataStart, editionEnd)) {
       if (atom.id === ID.CHAPTER_ATOM) chapters.push(readChapterAtom(body, atom));
+      // 순서를 바꿔 잇는 챕터(ordered)는 시각이 재생 순서까지 정한다.
+      if (atom.id === ID.EDITION_FLAG_ORDERED && readUint(valueOf(body, atom))) {
+        chapters.locked = '순서를 바꿔 잇는 챕터라 고칠 수 없습니다';
+      }
     }
   }
+  // 우리가 아는 꼴로 다시 지으면 무언가를 잃게 되는 파일은 손대지 않는다.
+  if (editions > 1) chapters.locked = '챕터가 여러 벌이라 고칠 수 없습니다';
+  if (chapters.some((one) => one.nested)) chapters.locked = '챕터 안에 챕터가 있어 고칠 수 없습니다';
+  if (chapters.some((one) => one.names > 1)) chapters.locked = '챕터 이름이 여러 언어라 고칠 수 없습니다';
   return chapters.sort((a, b) => a.startMs - b.startMs);
 }
 
 function readChapterAtom(body, atom) {
-  const chapter = { uid: null, startMs: 0, endMs: null, title: '', hidden: false };
+  const chapter = {
+    uid: null, uidBytes: null, startMs: 0, endMs: null, title: '', language: '', hidden: false, names: 0, nested: false,
+  };
   for (const child of iterateElements(body, atom.dataStart, atom.dataStart + atom.dataSize)) {
+    if (child.id === ID.CHAPTER_ATOM) { chapter.nested = true; continue; }
     if (child.id === ID.CHAPTER_DISPLAY) {
+      chapter.names += 1;
       for (const field of iterateElements(body, child.dataStart, child.dataStart + child.dataSize)) {
         // 여러 말로 적혀 있으면 첫 번째를 쓴다.
         if (field.id === ID.CHAP_STRING && !chapter.title) {
           chapter.title = readUtf8(valueOf(body, field));
+        }
+        if (field.id === ID.CHAP_LANGUAGE && !chapter.language) {
+          chapter.language = readAscii(valueOf(body, field));
         }
       }
       continue;
     }
     const data = valueOf(body, child);
     switch (child.id) {
-      case ID.CHAPTER_UID: chapter.uid = readUint(data); break;
+      case ID.CHAPTER_UID:
+        chapter.uid = readUint(data);
+        chapter.uidBytes = new Uint8Array(data);   // 8바이트 값은 숫자로 옮기면 끝자리가 깎인다
+        break;
       // 챕터 시각은 **언제나 나노초** 다. TimestampScale 을 곱하면 안 된다.
       case ID.CHAPTER_TIME_START: chapter.startMs = readUint(data) / 1e6; break;
       case ID.CHAPTER_TIME_END: chapter.endMs = readUint(data) / 1e6; break;

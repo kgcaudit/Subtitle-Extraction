@@ -24,6 +24,7 @@ const ID = {
   SEEK: 0x4dbb,
   SEEK_POSITION: 0x53ac,
   INFO: 0x1549a966,
+  TIMESTAMP_SCALE: 0x2ad7b1,
   DURATION: 0x4489,
   TRACKS: 0x1654ae6b,
   TRACK_ENTRY: 0xae,
@@ -104,7 +105,7 @@ export function sizeBytes(value, width) {
   return bytes;
 }
 
-async function readHead(reader, offset) {
+export async function readHead(reader, offset) {
   const head = await reader.ensure(offset, 12);
   if (head.length < 2) return null;
   const id = readVint(head, 0, true);
@@ -123,7 +124,7 @@ async function readHead(reader, offset) {
   };
 }
 
-async function* walk(reader, from, to) {
+export async function* walk(reader, from, to) {
   let offset = from;
   while (offset < to) {
     const head = await readHead(reader, offset);
@@ -167,8 +168,8 @@ async function startsWithKeyframe(reader, cluster, videoTrack) {
  * 돌려주는 `cutMs` 는 **실제로 잘린 지점**이다. 덩어리 경계와 키프레임에 맞추느라
  * 요청한 값보다 조금 뒤일 수 있다.
  */
-export async function planCut(file, wantMs, onProgress) {
-  if (!(wantMs > 0)) throw new Error('잘라낼 길이를 정해 주세요.');
+export async function planCut(file, requestedMs, onProgress) {
+  if (!(requestedMs > 0)) throw new Error('잘라낼 길이를 정해 주세요.');
   const reader = new SliceReader(file, SCAN_CHUNK);
 
   const segment = await (async () => {
@@ -185,6 +186,18 @@ export async function planCut(file, wantMs, onProgress) {
     parts.push(part);
     if (part.id === ID.CLUSTER) onProgress?.(part.end, file.size);
   }
+
+  // 시각은 '눈금 몇 개' 로 적혀 있다. 눈금 하나는 보통 1밀리초지만 아닌 파일도
+  // 있어(소리만 든 것 따위) 요청한 시각을 그 파일의 눈금으로 바꿔 셈한다.
+  let scale = NS_PER_MS;
+  for (const part of parts) {
+    if (part.id !== ID.INFO) continue;
+    for await (const field of walk(reader, part.dataStart, part.end)) {
+      if (field.id !== ID.TIMESTAMP_SCALE) continue;
+      scale = readUint(await reader.ensure(field.dataStart, field.dataSize)) || scale;
+    }
+  }
+  const wantMs = (requestedMs * NS_PER_MS) / scale;      // 아래로는 모두 눈금이다
 
   let videoTrack = null;
   for (const part of parts) {
@@ -277,27 +290,30 @@ export async function planCut(file, wantMs, onProgress) {
     } else if (part.id === ID.CHAPTERS) {
       for await (const edition of walk(reader, part.dataStart, part.end)) {
         if (edition.id !== ID.EDITION) continue;
+        const valueOf = async (field) =>
+          readUint(await reader.ensure(field.dataStart, field.dataSize));
+        const atoms = [];
         for await (const atom of walk(reader, edition.dataStart, edition.end)) {
           if (atom.id !== ID.CHAPTER_ATOM) continue;
-          let startField = null;
-          let endField = null;
+          const found = { atom, startField: null, endField: null, start: 0, end: null };
           for await (const field of walk(reader, atom.dataStart, atom.end)) {
-            if (field.id === ID.CHAPTER_START) startField = field;
-            if (field.id === ID.CHAPTER_END) endField = field;
+            if (field.id === ID.CHAPTER_START) { found.startField = field; found.start = await valueOf(field); }
+            if (field.id === ID.CHAPTER_END) { found.endField = field; found.end = await valueOf(field); }
           }
-          const shiftNs = cutMs * NS_PER_MS;
-          const valueOf = async (field) =>
-            readUint(await reader.ensure(field.dataStart, field.dataSize));
-          // 통째로 잘려 나간 장은 지운다.
-          if (endField && (await valueOf(endField)) <= shiftNs) {
-            blank(atom);
+          atoms.push(found);
+        }
+        const shiftNs = cutMs * scale;
+        const starts = atoms.map((one) => one.start).sort((a, b) => a - b);
+        for (const { atom, startField, endField, start, end } of atoms) {
+          // 끝을 안 적은 챕터가 흔하다(mkvmerge 가 그렇다). 그때는 다음 장의 시작이
+          // 곧 끝이다. 이걸 안 따졌더니 잘려 나간 장들이 모두 0초에 쌓였다.
+          const until = end ?? starts.find((other) => other > start) ?? Infinity;
+          if (until <= shiftNs) {
+            blank(atom);                      // 통째로 잘려 나간 장
             continue;
           }
-          for (const field of [startField, endField]) {
-            if (!field) continue;
-            const value = await valueOf(field);
-            patch(field.dataStart, uintBytes(Math.max(0, value - shiftNs), field.dataSize));
-          }
+          if (startField) patch(startField.dataStart, uintBytes(Math.max(0, start - shiftNs), startField.dataSize));
+          if (endField) patch(endField.dataStart, uintBytes(Math.max(0, end - shiftNs), endField.dataSize));
         }
       }
       await blankCrc(reader, part, blank);
@@ -339,8 +355,8 @@ export async function planCut(file, wantMs, onProgress) {
   onProgress?.(file.size, file.size);
   const ordered = edits.sort((a, b) => a.start - b.start);
   return {
-    cutMs,
-    wantMs,
+    cutMs: Math.round((cutMs * scale) / NS_PER_MS),
+    wantMs: requestedMs,
     dropBytes,
     edits: ordered,
     fileSize: file.size,
@@ -374,7 +390,7 @@ async function earliestMs(reader, cluster) {
 }
 
 /** 손댄 요소의 CRC-32 는 맞지 않게 되므로 비운다(있어도 없어도 되는 요소다). */
-async function blankCrc(reader, parent, blank) {
+export async function blankCrc(reader, parent, blank) {
   for await (const child of walk(reader, parent.dataStart, parent.end)) {
     if (child.id === ID.CRC) blank(child);
     // CRC 는 늘 첫 자식이다. 더 볼 것 없다.
@@ -383,7 +399,7 @@ async function blankCrc(reader, parent, blank) {
 }
 
 /** 정확히 그 길이를 차지하는 Void. (mkvTrim 과 같은 규칙) */
-function makeVoidBytes(total) {
+export function makeVoidBytes(total) {
   for (let sizeLength = 1; sizeLength <= 8; sizeLength += 1) {
     const payload = total - 1 - sizeLength;
     if (payload >= 0 && payload <= 2 ** (7 * sizeLength) - 2) {

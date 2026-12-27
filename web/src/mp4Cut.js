@@ -197,21 +197,32 @@ export { boxes, findBox, readBox };
 // --- 트랙 읽기 -------------------------------------------------------------
 
 /**
- * 원본 편집 목록의 `media_time`. 없으면 0.
+ * 원본 편집 목록을 '화면 시각 0 이 매체의 어느 눈금인가' 한 숫자로 줄인다.
  *
- * 여기에는 AAC 앞머리(priming) 보정 같은 값이 들어 있다. 실측한 파일의 소리
- * 트랙은 1024(44100 눈금에서 23밀리초)였다. 이걸 무시하면 소리가 23밀리초
- * 어긋난다 — 우리가 실제로 그러고 있었다.
+ * 둘이 섞여 있다. **media_time** 은 AAC 앞머리(priming) 보정 같은 값으로, 매체의
+ * 그만큼을 건너뛰라는 뜻이다(양수). **빈 묶음(-1)** 은 거꾸로 '그 트랙은 이만큼
+ * 늦게 시작한다' 는 뜻이다(음수로 센다). 빈 묶음을 셈에서 빼고 있었더니, 소리가
+ * 1.476초 늦게 시작하는 파일을 자르면 그 지연이 사라져 소리와 그림이 어긋났다.
  */
-function editOffsetOf(bytes, trak) {
+function editOffsetOf(bytes, trak, timescale, movieTimescale) {
   const edts = findBox(bytes, trak.dataStart, trak.end, 'edts');
   const elst = edts && findBox(bytes, edts.dataStart, edts.end, 'elst');
-  if (!elst || entriesOf(bytes, elst) < 1) return 0;
-  const version = bytes[elst.dataStart];
-  const at = elst.dataStart + 8 + (version === 1 ? 8 : 4);
-  const raw = version === 1 ? u64(bytes, at) : u32(bytes, at);
-  const signed = version === 1 ? raw : (raw > 0x7fffffff ? raw - 0x100000000 : raw);
-  return signed > 0 ? signed : 0;              // 빈 묶음(-1)은 셈에서 뺀다
+  if (!elst) return 0;
+  const wide = bytes[elst.dataStart] === 1;
+  const count = entriesOf(bytes, elst);
+  let delay = 0;
+  for (let i = 0; i < count; i += 1) {
+    const at = elst.dataStart + 8 + i * (wide ? 20 : 12);
+    const length = wide ? u64(bytes, at) : u32(bytes, at);
+    const high = u32(bytes, at + (wide ? 8 : 4));
+    if (high === 0xffffffff) {                             // -1: 빈 묶음
+      delay += length;
+      continue;
+    }
+    const mediaTime = wide ? u64(bytes, at + 8) : high;
+    return mediaTime - (delay / movieTimescale) * timescale;
+  }
+  return 0;
 }
 
 /**
@@ -225,17 +236,21 @@ function editOffsetOf(bytes, trak) {
  * 7.3초에서 자르게 하니 영상 elst 에 media_time 3072(10240 눈금 = 0.300초)가
  * 적혔고, 그것은 곧 `7.3초 − 키프레임 7.0초` 였다.
  */
-function makeEdts(mediaTime, segmentDuration) {
-  const body = new Uint8Array(20);
+function makeEdts(mediaTime, segmentDuration, delay = 0) {
+  const rows = delay > 0 ? [[delay, -1], [segmentDuration, mediaTime]] : [[segmentDuration, mediaTime]];
+  const body = new Uint8Array(8 + rows.length * 12);
   const view = new DataView(body.buffer);
-  view.setUint32(4, 1);                                  // 묶음 하나
-  view.setUint32(8, Math.max(0, Math.round(segmentDuration)));
-  view.setInt32(12, Math.max(0, Math.round(mediaTime)));
-  view.setUint32(16, 0x00010000);                        // 보통 속도
+  view.setUint32(4, rows.length);
+  rows.forEach(([length, from], index) => {
+    const at = 8 + index * 12;
+    view.setUint32(at, Math.max(0, Math.round(length)));
+    view.setInt32(at + 4, Math.max(-1, Math.round(from)));
+    view.setUint32(at + 8, 0x00010000);                    // 보통 속도
+  });
   return box('edts', box('elst', body));
 }
 
-function parseTrack(bytes, trak) {
+function parseTrack(bytes, trak, movieTimescale) {
   const mdia = findBox(bytes, trak.dataStart, trak.end, 'mdia');
   if (!mdia) return null;
   const mdhd = findBox(bytes, mdia.dataStart, mdia.end, 'mdhd');
@@ -258,7 +273,7 @@ function parseTrack(bytes, trak) {
     mdhd,
     tkhd: findBox(bytes, trak.dataStart, trak.end, 'tkhd'),
     handler: hdlr ? readAscii(bytes.subarray(hdlr.dataStart + 8, hdlr.dataStart + 12)) : '',
-    editOffset: editOffsetOf(bytes, trak),
+    editOffset: editOffsetOf(bytes, trak, timescaleOf(bytes, mdhd), movieTimescale),
     timescale: timescaleOf(bytes, mdhd),
     boxes: { stts, ctts, stss, stsc, stsz, offsets },
     stts: readStts(bytes, stts),
@@ -307,6 +322,29 @@ function chunkStarts(track) {
   return first
     .map((sample, chunk) => ({ chunk, sample, time: times[sample] ?? Infinity }))
     .filter((spot) => spot.sample < total);
+}
+
+/**
+ * 마지막 그림이 **화면에서** 사라지는 눈금.
+ *
+ * 간격(stts)을 다 더한 값은 담긴 순서로 센 끝이다. B 프레임이 있으면 화면에
+ * 보이는 끝이 그보다 뒤인데, 그 합을 편집 목록의 길이로 적었더니 끝의 그림
+ * 두 장이 잘려 나갔다.
+ */
+function shownUntil(trimmed) {
+  let end = 0;
+  let now = 0;
+  let run = 0;
+  let left = trimmed.ctts?.runs[0]?.count ?? Infinity;
+  for (const { count, delta } of trimmed.stts) {
+    for (let i = 0; i < count; i += 1) {
+      while (left === 0) { run += 1; left = trimmed.ctts.runs[run]?.count ?? Infinity; }
+      end = Math.max(end, now + (trimmed.ctts?.runs[run]?.offset ?? 0) + delta);
+      now += delta;
+      left -= 1;
+    }
+  }
+  return end;
 }
 
 // --- 표 다시 짓기 ----------------------------------------------------------
@@ -478,6 +516,10 @@ function rebuild(bytes, node, plans, state) {
       pieces.push(box(child.type, tableBody(bytes, track, trimmed, child.type)));
       continue;
     }
+    if (child.type === 'chpl') {
+      pieces.push(box('chpl', moveChpl(bytes, child, state.fromMs, state.untilMs)));
+      continue;
+    }
     // mvhd · tkhd · mdhd 의 '길이' 는 빼기로 구하지 않고 **새 표에서 직접 센다.**
     // 잘린 자리가 조각 한가운데면 빼기와 실제 길이가 몇 밀리초 어긋난다.
     if (child.type === 'mvhd' || child.type === 'tkhd' || child.type === 'mdhd') {
@@ -508,16 +550,42 @@ function rebuild(bytes, node, plans, state) {
   return out;
 }
 
+/**
+ * 챕터 목록(chpl)을 남는 구간에 맞춘다. 시각은 100나노초 단위다.
+ *
+ * 챕터는 글자 트랙으로도 한 번 더 적혀 있는 일이 많고 그쪽은 다른 트랙과 함께
+ * 잘린다. 이쪽을 그대로 두면 chpl 을 보는 재생기에서만 챕터가 어긋난다.
+ */
+function moveChpl(bytes, child, fromMs, untilMs) {
+  const body = bytes.slice(child.dataStart, child.end);
+  // 1판은 예약 4바이트 뒤에 개수가 온다.
+  const countAt = body[0] === 1 ? 8 : 4;
+  const list = [];
+  let at = countAt + 1;
+  for (let i = 0; i < body[countAt] && at + 9 <= body.length; i += 1) {
+    const length = body[at + 8];
+    list.push({ ms: u64(body, at) / 10000, name: body.subarray(at + 8, at + 9 + length) });
+    at += 9 + length;
+  }
+  const kept = list.filter((one, index) =>
+    one.ms < untilMs && (list[index + 1]?.ms ?? Infinity) > fromMs);
+  const out = new Uint8Array(countAt + 1 + kept.reduce((sum, one) => sum + 8 + one.name.length, 0));
+  out.set(body.subarray(0, countAt));
+  out[countAt] = kept.length;
+  const view = new DataView(out.buffer);
+  at = countAt + 1;
+  for (const one of kept) {
+    view.setBigUint64(at, BigInt(Math.round(Math.max(0, one.ms - fromMs) * 10000)));
+    out.set(one.name, at + 8);
+    at += 8 + one.name.length;
+  }
+  return out;
+}
+
 // --- 계획 세우기 -----------------------------------------------------------
 
-/**
- * 어디를 지우고 moov 를 어떻게 다시 쓸지 정한다. 파일은 바꾸지 않는다.
- *
- * 돌려주는 `cutMs` 는 **실제로 잘린 지점**이다. 덩이 경계이면서 키프레임인 곳을
- * 찾느라 요청한 값보다 뒤일 수 있다.
- */
-export async function planMp4Cut(file, wantMs, onProgress) {
-  if (!(wantMs > 0)) throw new Error('잘라낼 길이를 정해 주세요.');
+/** moov 를 읽어 트랙 표를 풀어 둔다. 앞·뒤 자르기가 함께 쓴다. */
+async function openMp4(file, onProgress) {
   const reader = new SliceReader(file, 1 << 20);
 
   // 1) moov 와 mdat 을 찾는다. 머리말만 읽으므로 거의 공짜다.
@@ -543,7 +611,7 @@ export async function planMp4Cut(file, wantMs, onProgress) {
     if (type === 'mdat') mdatBox = span;
     // 쪼개진 MP4(DASH·HLS 용)는 표가 조각마다 흩어져 있어 방식이 다르다.
     if (type === 'moof') {
-      throw new Error('조각으로 쪼개진 MP4(fragmented) 는 아직 자를 수 없습니다.');
+      throw new Error('조각으로 쪼개진 MP4(fragmented) 는 아직 고칠 수 없습니다.');
     }
     at = span.end;
     onProgress?.(at, file.size);
@@ -560,10 +628,22 @@ export async function planMp4Cut(file, wantMs, onProgress) {
   const tracks = [];
   for (const trak of boxes(bytes, moov.dataStart, moov.end)) {
     if (trak.type !== 'trak') continue;
-    const parsed = parseTrack(bytes, trak);
+    const parsed = parseTrack(bytes, trak, movieTimescale);
     if (parsed) tracks.push(parsed);
   }
   if (!tracks.length) throw new Error('다룰 수 있는 트랙이 없습니다.');
+  return { reader, moovBox, mdatBox, bytes, moov, movieTimescale, tracks };
+}
+
+/**
+ * 어디를 지우고 moov 를 어떻게 다시 쓸지 정한다. 파일은 바꾸지 않는다.
+ *
+ * 돌려주는 `cutMs` 는 **실제로 잘린 지점**이다. 덩이 경계이면서 키프레임인 곳을
+ * 찾느라 요청한 값보다 뒤일 수 있다.
+ */
+export async function planMp4Cut(file, wantMs, onProgress) {
+  if (!(wantMs > 0)) throw new Error('잘라낼 길이를 정해 주세요.');
+  const { reader, moovBox, mdatBox, bytes, moov, movieTimescale, tracks } = await openMp4(file, onProgress);
 
   // 3) 자를 자리: 영상 트랙에서 '덩이의 첫 조각이면서 키프레임' 인 곳.
   const video = tracks.find((track) => track.handler === VIDEO_HANDLER) ?? tracks[0];
@@ -606,13 +686,16 @@ export async function planMp4Cut(file, wantMs, onProgress) {
     for (let s = firsts[chunk]; s < from; s += 1) offset += sizeOf(s);
 
     // 실측으로 맞춘 ffmpeg 의 셈: 요청 시각 − 남긴 첫 조각의 시각.
-    const behind = Math.max(0, wantSeconds * track.timescale + track.editOffset - times[from]);
+    const gap = wantSeconds * track.timescale + track.editOffset - times[from];
+    const behind = Math.max(0, gap);
     plans.set(track.trak.start, {
       track,
       from,
       // 영상·소리는 편집 목록으로 숨기고, 자막은 첫 조각을 줄여서 맞춘다.
       mediaTime: TEXT_HANDLERS.has(track.handler) ? 0 : behind,
       shorten: TEXT_HANDLERS.has(track.handler) ? behind : 0,
+      // 자른 자리에서도 아직 시작하지 않은 트랙이면 남은 지연을 그대로 적는다.
+      delay: Math.max(0, -gap) / track.timescale,
     });
     keepFrom = Math.min(keepFrom, offset);
   }
@@ -628,12 +711,14 @@ export async function planMp4Cut(file, wantMs, onProgress) {
       // mdhd 에는 **실제 매체 길이**(앞에 숨긴 몇 장까지)를, tkhd·mvhd 에는
       // **보여 주는 길이**를 적는다. ffmpeg 도 그렇게 적는다(실측).
       plan.mediaDuration = plan.trimmed.stts.reduce((sum, run) => sum + run.count * run.delta, 0);
-      plan.presented = Math.max(0, plan.mediaDuration - plan.mediaTime);
-      plan.movieTicks = (plan.presented / plan.track.timescale) * movieTimescale;
-      plan.edts = makeEdts(plan.mediaTime, plan.movieTicks);
+      plan.presented = Math.max(0, shownUntil(plan.trimmed) - plan.mediaTime);
+      const shown = (plan.presented / plan.track.timescale) * movieTimescale;
+      const delay = plan.delay * movieTimescale;
+      plan.edts = makeEdts(plan.mediaTime, shown, delay);
+      plan.movieTicks = shown + delay;
       movieTicks = Math.max(movieTicks, plan.movieTicks);
     }
-    return box('moov', rebuild(bytes, moov, plans, { movieTimescale, movieTicks }));
+    return box('moov', rebuild(bytes, moov, plans, { movieTimescale, movieTicks, fromMs: wantMs, untilMs: Infinity }));
   };
 
   const measured = build(0);
@@ -670,6 +755,191 @@ export async function planMp4Cut(file, wantMs, onProgress) {
     newSize: editedSize(edits, file.size),
     bytesRead: reader.bytesFetched,
   };
+}
+
+// --- 뒤 자르기 -------------------------------------------------------------
+
+/** 앞의 `keep` 개만 남긴 (개수, 값) 묶음. */
+function headRuns(runs, keep) {
+  const out = [];
+  let left = keep;
+  for (const run of runs) {
+    if (left <= 0) break;
+    out.push({ ...run, count: Math.min(run.count, left) });
+    left -= run.count;
+  }
+  return out;
+}
+
+/** 트랙 하나를 앞의 `keep` 개만 남기도록 표를 다시 짠다. */
+function headTrack(track, keep, shift, lastDelta) {
+  const firsts = chunkFirstSamples(track.stsc, track.offsets.length);
+  const perChunk = perChunkList(track.stsc, track.offsets.length);
+  const offsets = [];
+  const stsc = [];
+  for (let chunk = 0; chunk < track.offsets.length && firsts[chunk] < keep; chunk += 1) {
+    const entry = { perChunk: Math.min(perChunk[chunk].perChunk, keep - firsts[chunk]), description: perChunk[chunk].description };
+    offsets.push(track.offsets[chunk] + shift);
+    const last = stsc[stsc.length - 1];
+    if (!last || last.perChunk !== entry.perChunk || last.description !== entry.description) {
+      stsc.push({ firstChunk: chunk + 1, ...entry });
+    }
+  }
+  const stts = headRuns(track.stts, keep);
+  if (lastDelta !== null) {
+    const last = stts.pop();
+    if (last.count > 1) stts.push({ ...last, count: last.count - 1 });
+    stts.push({ count: 1, delta: lastDelta });
+  }
+  return {
+    stts,
+    ctts: track.ctts ? { ...track.ctts, runs: headRuns(track.ctts.runs, keep) } : null,
+    stss: track.stss ? track.stss.filter((number) => number <= keep) : null,
+    stsc,
+    sizes: track.stsz.sizes ? track.stsz.sizes.slice(0, keep) : null,
+    uniform: track.stsz.uniform,
+    count: keep,
+    offsets,
+  };
+}
+
+/**
+ * 뒷부분을 잘라낸다.
+ *
+ * 앞 자르기보다 쉽다. 남는 조각은 제자리에 있으므로 **위치 값이 하나도 안
+ * 움직인다.** 표의 꼬리를 떼고 mdat 의 꼬리를 떼면 끝이다. moov 가 앞에 있는
+ * 파일은 줄어든 만큼을 `free` 상자로 채워 그 뒤를 그대로 둔다.
+ *
+ * 영상은 담긴 순서와 보이는 순서가 다르므로(B 프레임), 남길 그림 가운데 맨
+ * 나중에 담긴 것까지 둔다. 그래서 딸려 온 한두 장은 편집 목록이 가려 준다.
+ */
+export async function planMp4Tail(file, endMs, onProgress) {
+  if (!(endMs > 0)) throw new Error('어디서 끝낼지 정해 주세요.');
+  const { reader, moovBox, mdatBox, bytes, moov, movieTimescale, tracks } = await openMp4(file, onProgress);
+  const endSeconds = endMs / 1000;
+
+  const plans = new Map();
+  let keepUntil = mdatBox.dataStart;
+  let cuts = false;
+  for (const track of tracks) {
+    const total = track.stsz.count;
+    const times = sampleTimes(track.stts, total);
+    const endTicks = endSeconds * track.timescale + track.editOffset;
+    let keep = 0;
+    if (track.handler === VIDEO_HANDLER && track.ctts) {
+      let index = 0;
+      for (const run of track.ctts.runs) {
+        for (let i = 0; i < run.count && index < total; i += 1, index += 1) {
+          if (times[index] + run.offset < endTicks) keep = index + 1;
+        }
+      }
+    } else {
+      while (keep < total && times[keep] < endTicks) keep += 1;
+    }
+    if (keep < total) cuts = true;
+    if (!keep) continue;                         // 끝난 뒤에야 시작하는 트랙은 뺀다
+
+    const chunk = chunkFirstSamples(track.stsc, track.offsets.length);
+    const sizeOf = (index) => (track.stsz.sizes ? track.stsz.sizes[index] : track.stsz.uniform);
+    chunk.forEach((first, index) => {
+      if (first >= keep) return;
+      let end = track.offsets[index];
+      for (let s = first; s < Math.min(keep, chunk[index + 1] ?? total); s += 1) end += sizeOf(s);
+      keepUntil = Math.max(keepUntil, end);
+    });
+
+    const isText = TEXT_HANDLERS.has(track.handler);
+    const mediaTicks = track.stts.reduce((sum, run) => sum + run.count * run.delta, 0);
+    // 떠 있는 자막은 끝에 맞춰 줄인다(TEXT_HANDLERS 의 까닭과 같다).
+    const lastDelta = isText && mediaTicks > endTicks ? Math.max(0, Math.round(endTicks - times[keep - 1])) : null;
+    if (lastDelta !== null) cuts = true;
+    plans.set(track.trak.start, { track, keep, lastDelta, mediaTime: Math.max(0, track.editOffset) });
+  }
+  if (!cuts) throw new Error('영상 길이보다 뒤라서 잘라낼 것이 없습니다.');
+  if (![...plans.values()].some((plan) => plan.track.handler === VIDEO_HANDLER)
+      && tracks.some((track) => track.handler === VIDEO_HANDLER)) {
+    throw new Error('남는 그림이 없습니다. 끝낼 곳을 더 뒤로 잡아 주세요.');
+  }
+
+  const build = (shift) => {
+    let movieTicks = 0;
+    for (const plan of plans.values()) {
+      const { track } = plan;
+      plan.trimmed = headTrack(track, plan.keep, shift, plan.lastDelta);
+      plan.mediaDuration = plan.trimmed.stts.reduce((sum, run) => sum + run.count * run.delta, 0);
+      const delay = Math.max(0, -track.editOffset) / track.timescale;
+      const shown = Math.max(0, Math.min((shownUntil(plan.trimmed) - plan.mediaTime) / track.timescale, endSeconds - delay));
+      plan.edts = makeEdts(plan.mediaTime, shown * movieTimescale, delay * movieTimescale);
+      plan.movieTicks = (shown + delay) * movieTimescale;
+      movieTicks = Math.max(movieTicks, plan.movieTicks);
+    }
+    return box('moov', rebuild(bytes, moov, plans, { movieTimescale, movieTicks, fromMs: 0, untilMs: endMs }));
+  };
+
+  const oldLength = moovBox.end - moovBox.start;
+  let newMoov = build(0);
+  if (moovBox.start < mdatBox.start && newMoov.length !== oldLength) {
+    const spare = oldLength - newMoov.length;
+    if (spare >= 8) {
+      const padded = new Uint8Array(oldLength);
+      padded.set(newMoov);
+      padded.set(box('free', new Uint8Array(spare - 8)), newMoov.length);
+      newMoov = padded;
+    } else {
+      newMoov = build(-spare);                   // 채울 자리가 안 되면 위치를 민다
+    }
+  }
+
+  const edits = [{ start: moovBox.start, length: oldLength, bytes: newMoov }];
+  if (keepUntil < mdatBox.end) {
+    const headerSize = mdatBox.dataStart - mdatBox.start;
+    const header = new Uint8Array(await reader.read(mdatBox.start, headerSize));
+    const view = new DataView(header.buffer);
+    const size = keepUntil - mdatBox.start;
+    if (headerSize === 16) view.setBigUint64(8, BigInt(size));
+    else if (view.getUint32(0) !== 0) view.setUint32(0, size);   // 0 은 '끝까지' 라 그대로 맞다
+    edits.push({ start: mdatBox.start, length: headerSize, bytes: header });
+    edits.push({ start: keepUntil, length: mdatBox.end - keepUntil, bytes: new Uint8Array(0) });
+  }
+  edits.sort((a, b) => a.start - b.start);
+  onProgress?.(file.size, file.size);
+  return { endMs, edits, fileSize: file.size, newSize: editedSize(edits, file.size), bytesRead: reader.bytesFetched };
+}
+
+// --- 트랙 빼기 -------------------------------------------------------------
+
+/**
+ * 고른 트랙을 목록에서 뺀다. `trak` 상자의 이름을 `free` 로 바꾸면 그 상자는
+ * '빈 자리' 가 된다 — 네 바이트로 끝나고 아무것도 안 움직인다.
+ *
+ * 알맹이는 mdat 안에 주인 없이 남는다. 파일이 작아지지는 않는다(MKV 와 같다).
+ */
+export async function planMp4Drop(file, trackIds, onProgress) {
+  const wanted = new Set(trackIds);
+  const { moovBox, bytes, moov, reader } = await openMp4(file, onProgress);
+  const free = new TextEncoder().encode('free');
+  const edits = [];
+  const hide = (one) => edits.push({ start: moovBox.start + one.start + 4, length: 4, bytes: free });
+
+  let kept = 0;
+  for (const trak of boxes(bytes, moov.dataStart, moov.end)) {
+    if (trak.type !== 'trak') continue;
+    const tkhd = findBox(bytes, trak.dataStart, trak.end, 'tkhd');
+    const id = tkhd ? u32(bytes, tkhd.dataStart + (bytes[tkhd.dataStart] === 1 ? 20 : 12)) : null;
+    if (wanted.has(id)) { hide(trak); continue; }
+    kept += 1;
+    // 남는 트랙이 빠진 트랙을 가리키고 있으면 그 참조도 감춘다.
+    const tref = findBox(bytes, trak.dataStart, trak.end, 'tref');
+    for (const ref of tref ? boxes(bytes, tref.dataStart, tref.end) : []) {
+      for (let at = ref.dataStart; at + 4 <= ref.end; at += 4) {
+        if (wanted.has(u32(bytes, at))) { hide(ref); break; }
+      }
+    }
+  }
+  if (!kept) throw new Error('트랙을 모두 뺄 수는 없습니다.');
+  if (!edits.length) throw new Error('뺄 트랙이 없습니다.');
+  edits.sort((a, b) => a.start - b.start);
+  return { edits, fileSize: file.size, newSize: file.size, bytesRead: reader.bytesFetched };
 }
 
 export function mp4CutBlob(file, plan) {

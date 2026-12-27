@@ -122,7 +122,7 @@ async function blockTrack(reader, dataStart) {
  */
 export async function planTrim(file, trackNumbers, onProgress) {
   const wanted = new Set(trackNumbers);
-  if (!wanted.size) throw new Error('뺄 자막 트랙이 없습니다.');
+  if (!wanted.size) throw new Error('뺄 트랙이 없습니다.');
 
   const reader = new SliceReader(file, SCAN_CHUNK);
   const patches = [];
@@ -230,7 +230,7 @@ export async function planTrim(file, trackNumbers, onProgress) {
 }
 
 /** 덮을 자리를 '그 길이만큼의 Void 로 바꾸기' 라는 고침 목록으로 옮긴다. */
-function voidEdits(plan) {
+export function voidEdits(plan) {
   return plan.patches.map((patch) => ({ ...patch, bytes: makeVoid(patch.length) }));
 }
 
