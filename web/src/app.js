@@ -25,6 +25,15 @@ import {
   pickFolder, ensureWritable, writeFiles,
 } from './saveTo.js';
 
+/**
+ * 이 파일(app.js)의 판 번호. 올릴 때 바뀐다.
+ *
+ * index.html 과 app.js 는 따로 캐시되므로 서로 다른 판이 섞일 수 있다. 그러면
+ * 오류 하나 없이 기능만 사라진 것처럼 보여 찾기가 아주 어렵다. 두 판이 다르면
+ * 화면 아래에 둘 다 적어, 사진 한 장으로 바로 알아보게 한다.
+ */
+const BUILD = '개발중';
+
 const ui = {
   drop: document.getElementById('drop'),
   file: document.getElementById('file'),
@@ -60,6 +69,7 @@ const ui = {
   cutSection: document.getElementById('cutSection'),
   cutAt: document.getElementById('cutAt'),
   cut: document.getElementById('cut'),
+  build: document.getElementById('build'),
 };
 
 /** 그림 자막 인식 설정. 측정해 보면 자료에 따라 최선이 달라 고를 수 있게 했다. */
@@ -984,6 +994,12 @@ ui.clearDir.addEventListener('click', async () => {
   renderSaveTo();
   say('브라우저 기본 위치(다운로드 폴더)로 되돌렸습니다.');
 });
+
+// 화면(index.html)과 이 파일의 판이 다르면 둘 다 적는다 — 섞였다는 뜻이다.
+if (ui.build) {
+  const fromPage = ui.build.textContent.trim();
+  if (fromPage !== BUILD) ui.build.textContent = `${fromPage} · 화면 ${BUILD}`;
+}
 
 // 지난번에 고른 폴더가 있으면 되살린다. 창을 닫았다 열어도 남는다.
 loadFolder().then((folder) => {
