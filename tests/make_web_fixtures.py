@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -271,6 +272,147 @@ def main() -> None:
         ],
         check=True,
     )
+
+    # --- 속이 꽉 찬 파일: 제목·이름 붙은 트랙·챕터·첨부·태그 ---
+    #
+    # 「이 파일에 뭐가 들었나」를 시험하려면 그 모든 것이 실제로 든 파일이
+    # 있어야 한다. 첨부 글꼴은 20KB 로 잘라 쓴다 — 구조만 읽을 때 알맹이를
+    # 건드리지 않았는지 재는 잣대로 쓰이므로, 작아도 '읽은 양'보다는 커야 한다.
+    #
+    # LC_ALL 을 꼭 준다. 로케일이 없으면 **mkvmerge 가 argv 의 한글을 버린다** —
+    # 제목도 트랙 이름도 빈 채로 들어가, 읽개가 멀쩡한데 시험이 깨진다.
+    utf8 = {**os.environ, "LC_ALL": "C.UTF-8"}
+
+    (FIXTURES / "loaded_chapters.xml").write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<Chapters>
+  <EditionEntry>
+    <ChapterAtom><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+      <ChapterDisplay><ChapterString>여는 장면</ChapterString>
+      <ChapterLanguage>kor</ChapterLanguage></ChapterDisplay></ChapterAtom>
+    <ChapterAtom><ChapterTimeStart>00:00:02.000</ChapterTimeStart>
+      <ChapterDisplay><ChapterString>가운데</ChapterString>
+      <ChapterLanguage>kor</ChapterLanguage></ChapterDisplay></ChapterAtom>
+    <ChapterAtom><ChapterTimeStart>00:00:04.500</ChapterTimeStart>
+      <ChapterDisplay><ChapterString>끝맺음</ChapterString>
+      <ChapterLanguage>kor</ChapterLanguage></ChapterDisplay></ChapterAtom>
+  </EditionEntry>
+</Chapters>
+""",
+        encoding="utf-8",
+    )
+    (FIXTURES / "loaded_tags.xml").write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<Tags>
+  <Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets>
+    <Simple><Name>TITLE</Name><String>속이 꽉 찬 시험본</String></Simple>
+    <Simple><Name>ARTIST</Name><String>감사팀</String></Simple>
+  </Tag>
+</Tags>
+""",
+        encoding="utf-8",
+    )
+    (FIXTURES / "loaded_kor.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\n한국어 자막\n\n"
+        "2\n00:00:04,000 --> 00:00:05,500\n둘째 줄\n",
+        encoding="utf-8",
+    )
+    (FIXTURES / "loaded_eng.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nKorean subtitle\n\n"
+        "2\n00:00:04,000 --> 00:00:05,500\nSecond line\n",
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=6",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-g", "10", "-c:a", "aac", "-ac", "1", "-ar", "8000",
+            str(FIXTURES / "loaded_base.mkv"),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=orange:size=64x64:duration=1",
+            "-frames:v", "1", str(FIXTURES / "loaded_cover.png"),
+        ],
+        check=True,
+    )
+    # 첨부는 '글꼴이 들어 있다' 는 자리만 메우면 되므로 아무 TrueType 앞머리나
+    # 20KB 떼어 쓴다. 한글 글꼴을 쓰지 않는 까닭은, 자리에 따라 OTF(머리말이
+    # 'OTTO')가 잡혀 **꺼낸 것이 TrueType 인지 보는 시험이 깨지기** 때문이다.
+    font_source = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    if not font_source.exists():
+        found = korean_font()
+        if not found:
+            raise SystemExit("첨부로 쓸 글꼴을 찾지 못했습니다.")
+        font_source = Path(found)
+    (FIXTURES / "loaded_font.ttf").write_bytes(font_source.read_bytes()[:20000])
+
+    subprocess.run(
+        [
+            "mkvmerge", "-q", "-o", str(FIXTURES / "loaded.mkv"),
+            "--title", "속이 꽉 찬 시험본",
+            "--track-name", "0:본편 영상",
+            "--language", "1:ko", "--track-name", "1:해설 음성",
+            str(FIXTURES / "loaded_base.mkv"),
+            "--language", "0:ko", "--track-name", "0:한국어",
+            "--default-track-flag", "0:yes", str(FIXTURES / "loaded_kor.srt"),
+            "--language", "0:en", "--track-name", "0:English SDH",
+            "--hearing-impaired-flag", "0:yes", "--default-track-flag", "0:no",
+            str(FIXTURES / "loaded_eng.srt"),
+            "--chapters", str(FIXTURES / "loaded_chapters.xml"),
+            "--global-tags", str(FIXTURES / "loaded_tags.xml"),
+            "--attachment-name", "NotoSans.ttf",
+            "--attachment-mime-type", "font/ttf",
+            "--attach-file", str(FIXTURES / "loaded_font.ttf"),
+            "--attachment-name", "cover.png",
+            "--attachment-mime-type", "image/png",
+            "--attachment-description", "표지 그림",
+            "--attach-file", str(FIXTURES / "loaded_cover.png"),
+        ],
+        check=True,
+        env=utf8,
+    )
+
+    # MP4 쪽. 챕터는 chpl 로, 표지는 udta 의 covr 로 들어간다. ffmpeg 은 챕터를
+    # `text` 처리기 트랙에도 하나 만들고 `tref/chap` 으로 가리키므로, 그것을
+    # 자막으로 세지 않는지까지 이 파일로 시험한다.
+    (FIXTURES / "loaded_meta.txt").write_text(
+        ";FFMETADATA1\ntitle=속이 꽉 찬 시험본\nartist=감사팀\n\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=여는 장면\n\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4500\ntitle=가운데\n\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=4500\nEND=6000\ntitle=끝맺음\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-i", str(FIXTURES / "loaded_base.mkv"),
+            "-i", str(FIXTURES / "loaded_meta.txt"),
+            "-i", str(FIXTURES / "loaded_kor.srt"),
+            "-i", str(FIXTURES / "loaded_cover.png"),
+            "-map_metadata", "1", "-map", "0:v", "-map", "0:a",
+            "-map", "2:0", "-map", "3:0",
+            "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
+            "-c:v:1", "png", "-disposition:v:1", "attached_pic",
+            "-metadata:s:s:0", "language=kor", "-metadata:s:a:0", "language=kor",
+            "-metadata:s:v:0", "handler_name=본편 영상",
+            str(FIXTURES / "loaded.mp4"),
+        ],
+        check=True,
+        env=utf8,
+    )
+
+    for leftover in (
+        "loaded_base.mkv", "loaded_cover.png", "loaded_font.ttf", "loaded_kor.srt",
+        "loaded_eng.srt", "loaded_chapters.xml", "loaded_tags.xml", "loaded_meta.txt",
+    ):
+        (FIXTURES / leftover).unlink()
 
     for leftover in ("cut_ko.srt", "cut_en.srt", "cut_chapters.txt"):
         (FIXTURES / leftover).unlink()

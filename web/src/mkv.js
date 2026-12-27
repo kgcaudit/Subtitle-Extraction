@@ -510,7 +510,7 @@ async function readBlockAt(reader, position, trackNumber, clusterTimestamp, scal
 }
 
 /** 바이트 덩어리 안의 EBML 요소를 차례로 훑는다(이미 메모리에 있는 것 전용). */
-function* iterateElements(bytes, start = 0, end = bytes.length) {
+export function* iterateElements(bytes, start = 0, end = bytes.length) {
   let offset = start;
   while (offset < end) {
     const id = readVint(bytes, offset, true);
