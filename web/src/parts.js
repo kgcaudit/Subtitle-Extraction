@@ -160,7 +160,7 @@ function badgeNode({ text, tone }) {
 }
 
 /** 목록 줄 하나. 타일 + 제목줄(이름과 쪽지) + 잔 설명. */
-function rowNode(kind, title, badges, detail) {
+function rowNode(kind, title, badges, detail, action) {
   const row = document.createElement('li');
   row.className = 'row';
   row.append(tile(kind));
@@ -184,6 +184,7 @@ function rowNode(kind, title, badges, detail) {
   }
 
   row.append(main);
+  if (action) row.append(action);
   return row;
 }
 
@@ -198,10 +199,22 @@ function trackTitle(track) {
 }
 
 /** 트랙 목록을 그린다. */
-export function renderTracks(tracks, host) {
+/**
+ * 트랙 줄을 그린다.
+ *
+ * `actionFor` 를 주면 줄마다 단추를 하나 달 수 있다 — 소리 트랙의 '받기' 가
+ * 그것이다. 여기서는 단추를 만들 줄만 알고, 눌렀을 때 뭘 할지는 모른다.
+ */
+export function renderTracks(tracks, host, actionFor) {
   host.replaceChildren();
   for (const track of tracks) {
-    host.append(rowNode(tileKind(track), trackTitle(track), trackBadges(track), trackDetails(track)));
+    host.append(rowNode(
+      tileKind(track),
+      trackTitle(track),
+      trackBadges(track),
+      trackDetails(track),
+      actionFor?.(track) ?? null,
+    ));
   }
 }
 

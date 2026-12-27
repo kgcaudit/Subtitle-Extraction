@@ -25,6 +25,7 @@ import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from '.
 import * as parts from './parts.js';
 import { attachmentBlob, readStructure } from './structure.js';
 import { chaptersAsFfmetadata, chaptersAsText } from './chapters.js';
+import { audioBlob, audioSupport, planAudio, writeAudio } from './audio.js';
 import {
   canPickFolder, loadFolder, rememberFolder, forgetFolder,
   pickFolder, ensureWritable, writeFiles,
@@ -248,7 +249,24 @@ async function showInside(file) {
   ui.fileMade.hidden = !made;
   if (made) ui.fileMade.textContent = `만든 프로그램: ${made}`;
 
-  parts.renderTracks(structure.tracks, ui.partList);
+  // 소리 트랙에는 '받기' 단추를 단다. 못 꺼내는 코덱이면 **왜 못 하는지** 를
+  // 단추 자리에 적어 둔다 — 눌러 보고 실패를 알려 주는 것보다 낫다.
+  parts.renderTracks(structure.tracks, ui.partList, (track) => {
+    if (track.kind !== 'audio') return null;
+    const support = audioSupport(track);
+    if (!support.ok) {
+      const note = document.createElement('span');
+      note.className = 'row-why';
+      note.textContent = support.why;
+      return note;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'row-action';
+    button.textContent = '소리 받기';
+    button.addEventListener('click', () => downloadAudio(file, structure, track, button));
+    return button;
+  });
 
   ui.chapterFold.hidden = structure.chapters.length === 0;
   if (structure.chapters.length) {
@@ -272,6 +290,50 @@ async function showInside(file) {
   }
 
   ui.insideSection.hidden = false;
+}
+
+/**
+ * 소리 트랙 하나를 파일로 받는다.
+ *
+ * 폴더를 골라 뒀으면 디스크로 바로 흘려보낸다 — 두 시간짜리 영화의 소리도
+ * 메모리에 통째로 올리지 않는다. 안 골랐으면 Blob 으로 받는다.
+ */
+async function downloadAudio(file, structure, track, button) {
+  // 폴더 허락 창은 사용자가 누른 직후에만 뜬다. 다른 일보다 먼저 묻는다.
+  const folder = state.saveDir && (await ensureWritable(state.saveDir)) ? state.saveDir : null;
+  const was = button.textContent;
+  button.disabled = true;
+  const show = (done, total) => {
+    button.textContent = total ? `${Math.min(99, Math.floor((done / total) * 100))}%` : '읽는 중…';
+  };
+
+  let writable = null;
+  try {
+    button.textContent = '찾는 중…';
+    const plan = await planAudio(file, structure, track.id, show);
+    // 같은 언어의 소리가 둘인 파일이 흔하다(본편·해설). 트랙 번호까지 붙여야
+    // 폴더에 저장할 때 앞서 받은 것을 덮어쓰지 않는다.
+    const name = [baseName(file.name), track.language, `track${track.id}`, plan.ext]
+      .filter(Boolean).join('.');
+
+    if (folder) {
+      const handle = await folder.getFileHandle(name, { create: true });
+      writable = await handle.createWritable();
+      await writeAudio(file, plan, writable, { onProgress: show });
+      await writable.close();
+      writable = null;
+      say(`'${folder.name}' 폴더에 ${name} 을(를) 저장했습니다.`);
+    } else {
+      saveBlob(await audioBlob(file, plan, { onProgress: show }), name);
+      say(`'${name}' 내려받기를 시작했습니다.`);
+    }
+  } catch (error) {
+    await writable?.abort?.().catch(() => {});
+    say(`소리를 꺼내지 못했습니다: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = was;
+  }
 }
 
 /** 연 파일의 이름에서 확장자를 뗀다 — 꺼낸 것에 같은 이름을 붙이려고. */

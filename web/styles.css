@@ -443,6 +443,18 @@ button.danger:hover:not(:disabled) { background: var(--error-container); }
   color: var(--on-surface-variant);
 }
 
+/* 줄 오른쪽에 붙는 단추와, 못 하는 까닭. */
+.row-action { flex: none; align-self: center; }
+
+.row-why {
+  flex: none;
+  align-self: center;
+  max-width: 44%;
+  font-size: 12px;
+  text-align: right;
+  color: var(--on-surface-variant);
+}
+
 /* 아직 못 다루는 자막. 고를 수 없다는 것이 한눈에 보여야 한다. */
 .track.unsupported { opacity: 0.6; cursor: default; }
 .track.unsupported:hover { background: var(--container-lowest); }

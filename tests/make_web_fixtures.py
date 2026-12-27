@@ -414,6 +414,49 @@ def main() -> None:
     ):
         (FIXTURES / leftover).unlink()
 
+    # --- 소리 꺼내기 시험본: 코덱 다섯이 한 통에 (sound.mkv / sound.mp4) ---
+    #
+    # 소리 트랙을 꺼내는 길은 코덱마다 다르다. 그냥 이어 붙이는 것(AC-3·MP3),
+    # 머리말을 앞에 한 번 붙이는 것(FLAC), 조각마다 씌우는 것(AAC), 그리고
+    # 아직 못 하는 것(Opus). 네 갈래를 한 파일에 담아 두면 시험이 한 번에 된다.
+    #
+    # **mkvmerge 로 엮는 까닭**은 겹쌓기(lacing) 때문이다. ffmpeg 이 엮은 통에는
+    # 겹쌓기가 안 걸려서 그 길이 시험되지 않는다. mkvmerge 는 MP3 를 고정
+    # 겹쌓기로 묶으므로 겹쌓기 푸는 길이 같이 시험된다 — 실제로 재어 확인했다.
+    sound_wave = FIXTURES / "sound_src.wav"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi",
+         "-i", "sine=frequency=440:duration=2:sample_rate=48000",
+         "-ac", "2", str(sound_wave)],
+        check=True,
+    )
+    sound_parts = []
+    for codec, name in (("aac", "aac"), ("ac3", "ac3"), ("libmp3lame", "mp3"),
+                        ("flac", "flac"), ("libopus", "opus")):
+        piece = FIXTURES / f"sound_{name}.{name}"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-i", str(sound_wave), "-c:a", codec, str(piece)],
+            check=True,
+        )
+        sound_parts.append((name, piece))
+
+    merge = ["mkvmerge", "-q", "-o", str(FIXTURES / "sound.mkv")]
+    for (name, piece), language in zip(sound_parts, ("ko", "en", "ja", "fr", "de")):
+        merge += ["--track-name", f"0:{name.upper()} 소리", "--language", f"0:{language}", str(piece)]
+    subprocess.run(merge, check=True, env=utf8)
+
+    # MP4 쪽은 표(stsc·stco·stsz)를 풀어 자리를 찾는 다른 길이라 따로 둔다.
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y",
+         "-i", str(FIXTURES / "sound_aac.aac"), "-i", str(FIXTURES / "sound_ac3.ac3"),
+         "-map", "0:a", "-map", "1:a", "-c", "copy", str(FIXTURES / "sound.mp4")],
+        check=True,
+    )
+
+    sound_wave.unlink()
+    for _, piece in sound_parts:
+        piece.unlink()
+
     for leftover in ("cut_ko.srt", "cut_en.srt", "cut_chapters.txt"):
         (FIXTURES / leftover).unlink()
 

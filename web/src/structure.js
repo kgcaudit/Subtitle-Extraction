@@ -15,6 +15,7 @@ import { SliceReader, readAscii, readUtf8, u32, u64 } from './reader.js';
 import { iterateElements, readUint, readVint } from './mkv.js';
 import { boxes, findBox } from './mp4Cut.js';
 import { sniff } from './container.js';
+import { esdsConfig } from './audio.js';
 
 const ID = {
   SEGMENT: 0x18538067,
@@ -49,9 +50,16 @@ const ID = {
   LANGUAGE: 0x22b59c,
   LANGUAGE_IETF: 0x22b59d,
   CODEC_ID: 0x86,
+  CODEC_PRIVATE: 0x63a2,
   CODEC_NAME: 0x258688,
   DEFAULT_DURATION: 0x23e383,
   CONTENT_ENCODINGS: 0x6d80,
+  CONTENT_ENCODING: 0x6240,
+  CONTENT_ENCODING_TYPE: 0x5033,
+  CONTENT_ENCODING_SCOPE: 0x5032,
+  CONTENT_COMPRESSION: 0x5034,
+  CONTENT_COMP_ALGO: 0x4254,
+  CONTENT_COMP_SETTINGS: 0x4255,
 
   VIDEO: 0xe0,
   PIXEL_WIDTH: 0xb0,
@@ -375,6 +383,7 @@ function readOneTrack(body, entry) {
     codecId: '',
     codec: '',
     codecName: '',
+    codecPrivate: null,
     name: '',
     language: null,
     languageIetf: null,
@@ -399,7 +408,7 @@ function readOneTrack(body, entry) {
   for (const child of iterateElements(body, entry.dataStart, end)) {
     if (child.id === ID.VIDEO) { track.video = readVideo(body, child); continue; }
     if (child.id === ID.AUDIO) { track.audio = readAudio(body, child); continue; }
-    if (child.id === ID.CONTENT_ENCODINGS) { track.compressed = true; continue; }
+    if (child.id === ID.CONTENT_ENCODINGS) { readEncodings(body, child, track); continue; }
     const data = valueOf(body, child);
     switch (child.id) {
       case ID.TRACK_NUMBER: track.id = readUint(data); break;
@@ -410,6 +419,9 @@ function readOneTrack(body, entry) {
         break;
       }
       case ID.CODEC_ID: track.codecId = readAscii(data); break;
+      // 코덱 설정. AAC 의 ADTS 머리말, FLAC 의 'fLaC' 머리말이 여기 들어 있어
+      // 소리 트랙을 꺼낼 때 쓴다. 길어야 수십 바이트다.
+      case ID.CODEC_PRIVATE: track.codecPrivate = new Uint8Array(data); break;
       case ID.CODEC_NAME: track.codecName = readUtf8(data); break;
       case ID.NAME: track.name = readUtf8(data); break;
       case ID.LANGUAGE: track.languageLegacy = readAscii(data); break;
@@ -454,6 +466,37 @@ function readVideo(body, element) {
     }
   }
   return video;
+}
+
+/**
+ * 알맹이를 어떻게 눌러 담았나.
+ *
+ * '머리말 떼기'(algo 3)는 조각마다 똑같은 앞머리를 떼어 여기 한 번만 적어 둔
+ * 것이다 — 도로 붙이면 그만이다. zlib 이나 암호는 'other' 로만 적어 둔다.
+ */
+function readEncodings(body, element, track) {
+  track.compressed = true;
+  track.encoding = 'other';
+  const inside = (e) => iterateElements(body, e.dataStart, e.dataStart + e.dataSize);
+  const entries = [...inside(element)].filter((e) => e.id === ID.CONTENT_ENCODING);
+  if (entries.length !== 1) return;
+  let type = 0;                 // 규격 기본값: 0 = 압축
+  let scope = 1;                // 규격 기본값: 1 = 조각마다
+  let algo = 0;                 // 규격 기본값: 0 = zlib
+  let settings = new Uint8Array(0);
+  for (const field of inside(entries[0])) {
+    if (field.id === ID.CONTENT_ENCODING_TYPE) type = readUint(valueOf(body, field));
+    if (field.id === ID.CONTENT_ENCODING_SCOPE) scope = readUint(valueOf(body, field));
+    if (field.id !== ID.CONTENT_COMPRESSION) continue;
+    for (const item of inside(field)) {
+      if (item.id === ID.CONTENT_COMP_ALGO) algo = readUint(valueOf(body, item));
+      if (item.id === ID.CONTENT_COMP_SETTINGS) settings = new Uint8Array(valueOf(body, item));
+    }
+  }
+  if (type === 0 && scope === 1 && algo === 3) {
+    track.encoding = 'stripped';
+    track.strippedHeader = settings;
+  }
 }
 
 /**
@@ -779,6 +822,7 @@ function readMp4Track(bytes, trak, movieTimescale) {
     codecId: '',
     codec: '',
     codecName: '',
+    codecPrivate: null,
     name: readMp4HandlerName(bytes, hdlr),
     language: null,
     languageIetf: null,
@@ -873,6 +917,15 @@ function readMp4SampleDescription(bytes, stbl, track) {
       // 16.16 고정소수점. 위 16비트가 정수부다.
       sampleRate: u32(bytes, at + 8) / 65536,
     };
+    // AAC 의 설정은 esds 상자 속 DecoderSpecificInfo 에 들어 있다. 마트로스카의
+    // CodecPrivate 와 같은 내용이라 같은 이름에 담아 둔다.
+    if (first.type === 'mp4a') {
+      try {
+        const found = esdsConfig(bytes, first);
+        track.objectType = found?.objectType ?? null;
+        if (found?.config?.length) track.codecPrivate = found.config;
+      } catch { /* 설정을 못 읽어도 나머지는 그대로 보여 준다 */ }
+    }
   }
 }
 

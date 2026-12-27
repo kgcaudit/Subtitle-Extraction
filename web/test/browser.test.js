@@ -1198,3 +1198,44 @@ test('속을 못 읽는 파일에서는 그 칸을 아예 열지 않는다', { t
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
   });
 });
+
+/**
+ * 소리 받기를 **화면에서** 눌러 본다.
+ *
+ * 엔진 시험은 다 통과하는데 화면 쪽이 없는 함수를 부르고 있던 적이 있다. 폴더에
+ * 저장할 때와 실패를 알릴 때만 지나는 길이라 아무 시험에도 안 걸렸다.
+ */
+test('소리 트랙을 눌러서 받고, 폴더를 골라 뒀으면 거기에 쓴다', { timeout: 120000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('sound.mkv'));
+    await page.waitForFunction(() => document.querySelectorAll('#partList .row').length === 5,
+      { timeout: 30000 });
+
+    // 넷은 단추, Opus 는 못 하는 까닭.
+    assert.equal(await page.locator('#partList .row-action').count(), 4);
+    assert.match(await page.textContent('#partList .row-why'), /Ogg/);
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('#partList .row:nth-child(1) .row-action'),
+    ]);
+    // 같은 언어가 둘이어도 안 겹치게 트랙 번호까지 붙는다.
+    assert.equal(download.suggestedFilename(), 'sound.ko.track1.aac');
+    assert.equal(readFileSync(await download.path()).length, 33062);
+
+    await page.evaluate(() => document.getElementById('pickDir').click());
+    await page.waitForFunction(() => document.getElementById('saveDirName').textContent === '자막모음');
+    await page.click('#partList .row:nth-child(2) .row-action');
+    await page.waitForFunction(() => document.getElementById('status').textContent.includes('저장했습니다'),
+      { timeout: 10000 });
+    const size = await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const folder = await root.getDirectoryHandle('자막모음');
+      return (await (await folder.getFileHandle('sound.en.track2.ac3')).getFile()).size;
+    });
+    assert.equal(size, 48384);
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+  }, { prepare: (page) => page.addInitScript(REAL_HANDLE_PICKER) });
+});
