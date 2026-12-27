@@ -986,10 +986,9 @@ test('이름과 속이 다르면 그렇다고 말해 준다', { timeout: 300000 
     // 파일 카드에 속을 적는다 — 가장 먼저 눈이 가는 자리다.
     assert.match(await page.textContent('#openMeta'), /속은 MP4/);
 
-    // 잘라내기 칸은 감추지 않고 까닭을 적는다.
+    // 속이 MP4 라도 잘라내기는 된다. 칸이 그대로 쓸 수 있어야 한다.
     assert.ok(await page.isVisible('#cutSection'), '칸을 통째로 감추면 고장으로 보입니다');
-    assert.ok(await page.isHidden('#cutRow'), 'MP4 는 자를 수 없으니 입력 칸은 감춘다');
-    assert.match(await page.textContent('#cutWhy'), /MKV · WebM 에서만/);
+    assert.ok(await page.isVisible('#cutRow'), 'MP4 도 자를 수 있으니 입력 칸이 있어야 합니다');
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
@@ -1005,5 +1004,52 @@ test('자막이 없을 때 무엇으로 읽었는지 적는다 — MP4 도', { t
       { timeout: 30000 },
     );
     assert.match(await page.textContent('#status'), /\(MP4\)/);
+  }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
+});
+
+/**
+ * MP4 앞부분 잘라내기 — 진짜 브라우저에서.
+ *
+ * MKV 와 달리 MP4 는 조각 표(moov)를 통째로 다시 짜는 일이라, 가늠이 한 군데만
+ * 어긋나도 못 쓰게 된다. 끝까지 내보내 보고, 나온 파일을 **다시 읽어** 자막
+ * 시각까지 맞춰 본다.
+ */
+test('MP4 도 앞부분을 잘라내면 길이가 줄고 자막이 당겨진다', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('clips.mp4'));
+    await page.waitForFunction(
+      () => document.querySelectorAll('#tracks .track').length === 1,
+      { timeout: 30000 },
+    );
+    assert.ok(await page.isVisible('#cutRow'), 'MP4 인데 잘라내기 칸을 쓸 수 없습니다');
+
+    await page.fill('#cutAt', '10');
+    await page.click('#cut');
+    await page.waitForFunction(
+      () => document.getElementById('status').textContent.includes('저장했습니다'),
+      { timeout: 120000 },
+    );
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+    assert.match(await page.evaluate(() => window.__savedAs), /\.cut\.mp4$/);
+
+    const checked = await page.evaluate(async () => {
+      const { probeMp4 } = await import('./src/mp4.js');
+      const root = await navigator.storage.getDirectory();
+      const file = await (await root.getFileHandle('trimmed.mkv')).getFile();
+      const probe = await probeMp4(file);
+      return {
+        size: file.size,
+        languages: probe.tracks.map((track) => track.language),
+        starts: probe.tracks[0].samples
+          .filter((sample) => sample.size > 2)
+          .map((sample) => Math.round(sample.startMs / 1000)),
+      };
+    });
+
+    assert.ok(checked.size < readFileSync(fixture('clips.mp4')).length, '잘랐는데 작아지지 않았습니다');
+    assert.deepEqual(checked.languages, ['kor'], '자막 트랙이 사라졌습니다');
+    assert.deepEqual(checked.starts, [0, 5, 10, 15], `자막 시각이 어긋납니다: ${checked.starts}`);
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });

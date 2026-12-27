@@ -243,6 +243,35 @@ def main() -> None:
         ],
         check=True,
     )
+    # --- 앞부분 자르기 시험용 MP4 ---
+    # MP4 는 자르는 방법이 MKV 와 전혀 다르다(조각 표를 통째로 다시 짠다).
+    # 키프레임이 여럿이고 자막도 든 30초짜리를 만들어 둔다. 자막은 mov_text 로
+    # 넣는데, 자막 조각이 '덩이 한가운데' 놓이는 일을 재현하기 위해서다.
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=s=160x90:d=30:r=10",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=30",
+            "-i", str(FIXTURES / "cut_ko.srt"),
+            "-map", "0:v", "-map", "1:a", "-map", "2:s",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-crf", "40",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "32k",
+            "-c:s", "mov_text", "-metadata:s:s:0", "language=kor",
+            str(FIXTURES / "clips.mp4"),
+        ],
+        check=True,
+    )
+
+    # --- 조각으로 쪼개진 MP4 (자를 수 없다고 분명히 말해야 한다) ---
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y", "-i", str(FIXTURES / "clips.mp4"),
+            "-c", "copy", "-movflags", "+frag_keyframe+empty_moov",
+            str(FIXTURES / "fragmented.mp4"),
+        ],
+        check=True,
+    )
+
     for leftover in ("cut_ko.srt", "cut_en.srt", "cut_chapters.txt"):
         (FIXTURES / leftover).unlink()
 
@@ -310,7 +339,12 @@ def main() -> None:
     )
 
     # --- 파이썬판이 이 영상에서 내는 SRT (웹 전체 흐름의 정답지) ---
+    # 지우기 전에 '다시 만들 수 있는 것'만 지운다. expected.rich.srt 는 글꼴이
+    # 있어야 만들어지는데(아래 `if font:`), 글꼴 없는 자리에서 돌리면 지우기만
+    # 하고 못 만들어 **이미 있던 정답지가 조용히 사라진다** — 실제로 겪었다.
     for stale in FIXTURES.glob("expected.*.srt"):
+        if stale.name == "expected.rich.srt" and not font:
+            continue
         stale.unlink()
     expected_srt = {}
     for source, prefix in ((mkv, "expected"), (mp4, "expected.mp4")):

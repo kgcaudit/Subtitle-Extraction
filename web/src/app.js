@@ -19,6 +19,7 @@ import { render, formatTimestamp } from './srt.js';
 import { makeZip } from './zip.js';
 import { planTrim, trimmedBlob, writeTrimmed } from './mkvTrim.js';
 import { cutBlob, formatTime, parseTime, planCut, writeCut } from './mkvCut.js';
+import { mp4CutBlob, planMp4Cut, writeMp4Cut } from './mp4Cut.js';
 import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from './label.js';
 import {
   canPickFolder, loadFolder, rememberFolder, forgetFolder,
@@ -329,12 +330,18 @@ function updateTrackCount() {
  * 자막 목록을 그리는 흐름에서 떼어 두었다. 자막을 하나도 못 찾았다고 해서 영상
  * 자르기까지 사라질 이유가 없는데, 한데 묶여 있으면 그렇게 된다.
  */
+/** 앞부분을 잘라낼 수 있는 그릇. 그릇마다 자르는 방법이 다르다. */
+const CUTTERS = {
+  mkv: { plan: planCut, blob: cutBlob, write: writeCut },
+  mp4: { plan: planMp4Cut, blob: mp4CutBlob, write: writeMp4Cut },
+};
+
 function renderCutSection() {
   if (!ui.cutSection) return;
   // 영상 파일이면 칸은 늘 보여 준다. 안 되는 형식이면 **까닭을 적는다** —
   // 말없이 사라지면 고장으로 보인다(실제로 그렇게 헤맸다).
   const isVideo = state.container === 'mkv' || state.container === 'mp4';
-  const canCut = state.container === 'mkv';
+  const canCut = Boolean(CUTTERS[state.container]);
   ui.cutSection.hidden = !isVideo;
   if (ui.cutRow) ui.cutRow.hidden = !canCut;
   if (ui.cutWhy) {
@@ -345,9 +352,7 @@ function renderCutSection() {
   if (ui.cutAt) ui.cutAt.disabled = state.busy;
 }
 
-const CUT_UNSUPPORTED =
-  '앞부분 잘라내기는 MKV · WebM 에서만 됩니다. 이 파일은 속이 MP4 입니다 — ' +
-  '이름이 .mkv 여도 안은 다를 수 있어, 저희는 이름이 아니라 내용을 보고 가립니다.';
+const CUT_UNSUPPORTED = '이 형식은 앞부분 잘라내기를 아직 못 합니다.';
 
 function trackLanguage(track) {
   return (track.language || 'und').toUpperCase();
@@ -840,7 +845,8 @@ async function trimSelected() {
  * 고쳐진다(mkvCut.js).
  */
 async function cutFront() {
-  if (!state.file || state.busy || state.container !== 'mkv') return;
+  const cutter = CUTTERS[state.container];
+  if (!state.file || state.busy || !cutter) return;
 
   const wantMs = parseTime(ui.cutAt.value);
   if (wantMs === null || wantMs <= 0) {
@@ -862,14 +868,14 @@ async function cutFront() {
 
   try {
     say(`${formatTime(wantMs)} 까지 잘라낼 자리를 찾는 중…`);
-    const plan = await planCut(state.file, wantMs,
-                               (done, total) => showProgress(total ? done / total : null));
+    const plan = await cutter.plan(state.file, wantMs,
+                                   (done, total) => showProgress(total ? done / total : null));
     const where = `${formatTime(plan.cutMs)} 지점(키프레임)에서 자릅니다`;
 
     if (handle) {
       writable = await handle.createWritable();
       say(`${where} — 새 파일을 쓰는 중…`);
-      await writeCut(state.file, plan, writable, {
+      await cutter.write(state.file, plan, writable, {
         onProgress: (done, total) => showProgress(total ? done / total : null),
         shouldStop: () => state.stopWork,
       });
@@ -877,7 +883,7 @@ async function cutFront() {
       writable = null;
       say(`'${handle.name}' 에 저장했습니다 — ${where.replace('자릅니다', '잘랐습니다')}.`);
     } else {
-      saveBlob(cutBlob(state.file, plan), outputName);
+      saveBlob(cutter.blob(state.file, plan), outputName);
       say(`'${outputName}' 내려받기를 시작했습니다 — ${where.replace('자릅니다', '잘랐습니다')}.`);
     }
   } catch (error) {
