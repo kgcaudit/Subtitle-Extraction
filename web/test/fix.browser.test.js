@@ -154,3 +154,32 @@ it('MP4 는 길이와 트랙만 고치고, 저장 창이 없으면 내려받는�
   assert.equal(after.tracks, before - 1);
   assert.ok(Math.abs(after.durationMs - 1500) < 60, `길이: ${after.durationMs}`);
 });
+
+// 제목이 없는 배포본은 점으로만 이어진 긴 파일 이름이 제목 자리에 들어간다. 줄 바꿀
+// 자리가 없어 화면 밖으로 밀고 나갔고, 아이폰이 페이지를 통째로 줄여 버렸다.
+for (const width of [320, 375]) {
+  it(`이름이 긴 파일도 폰 화면(${width}) 밖으로 안 넘친다`, false, async (page) => {
+    await page.setViewportSize({ width, height: 700 });
+    const name = 'Some.Very.Long.Movie.Name.2023.KOREAN.1080p.WEB-DL.x265.10bit.AAC5.1-RELEASEGROUPNAME.mkv';
+    await page.setInputFiles('#file', {
+      name, mimeType: 'video/x-matroska', buffer: readFileSync(fixture('sound.mkv')),
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#fixTracks .fix-track').length > 0
+      && !document.getElementById('file').disabled, { timeout: 30000 });
+    assert.equal(await page.textContent('#fileTitle'), name, '제목 없는 파일이라야 뜻이 있는 시험이다');
+    await page.evaluate(() => document.querySelectorAll('details').forEach((one) => { one.open = true; }));
+    await page.fill('#cutEnd', '1');
+
+    const seen = await page.evaluate(() => {
+      const edge = document.documentElement.clientWidth;
+      return {
+        page: document.documentElement.scrollWidth,
+        // 접는 칸은 넘친 것을 잘라 감추므로 페이지 폭만 보아서는 모른다.
+        out: [...document.querySelectorAll('body *')]
+          .filter((one) => one.getBoundingClientRect().right > edge + 1)
+          .map((one) => one.id || one.className || one.tagName),
+      };
+    });
+    assert.deepEqual(seen, { page: width, out: [] });
+  });
+}
