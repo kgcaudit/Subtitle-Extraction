@@ -966,3 +966,44 @@ test('자막이 없어도 무엇을 찾았는지 알려 주고, 잘라내기는 
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
+
+/**
+ * 이름은 `.mkv` 인데 속은 MP4 인 파일.
+ *
+ * 실제로 이런 배포본이 있고, 이것 때문에 한참 헤맸다. 이름만 믿으면 MKV 에서만
+ * 되는 기능이 **말없이 사라져** 고장으로 보인다. 화면이 까닭을 말해야 한다.
+ */
+test('이름과 속이 다르면 그렇다고 말해 준다', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  await withPage(async (page, pageErrors) => {
+    await page.setInputFiles('#file', fixture('mislabelled.mkv'));
+    await page.waitForFunction(
+      () => document.getElementById('status').textContent.includes('찾았습니다'),
+      { timeout: 30000 },
+    );
+
+    // 파일 카드에 속을 적는다 — 가장 먼저 눈이 가는 자리다.
+    assert.match(await page.textContent('#openMeta'), /속은 MP4/);
+
+    // 잘라내기 칸은 감추지 않고 까닭을 적는다.
+    assert.ok(await page.isVisible('#cutSection'), '칸을 통째로 감추면 고장으로 보입니다');
+    assert.ok(await page.isHidden('#cutRow'), 'MP4 는 자를 수 없으니 입력 칸은 감춘다');
+    assert.match(await page.textContent('#cutWhy'), /MKV · WebM 에서만/);
+    assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
+  }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
+});
+
+test('자막이 없을 때 무엇으로 읽었는지 적는다 — MP4 도', { timeout: 300000 }, async (t) => {
+  if (!(await loadPlaywright())) return t.skip(skipReason);
+
+  // '자막이 없는 영상' 과 '우리가 못 읽은 영상' 을 화면에서 가릴 수 있어야 한다.
+  await withPage(async (page) => {
+    await page.setInputFiles('#file', fixture('nosubs.mp4'));
+    await page.waitForFunction(
+      () => document.getElementById('status').textContent.includes('없습니다'),
+      { timeout: 30000 },
+    );
+    assert.match(await page.textContent('#status'), /\(MP4\)/);
+  }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
+});

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -184,6 +185,11 @@ def main() -> None:
     ]
     command.append(str(many))
     subprocess.run(command, check=True)
+
+    # --- 이름은 .mkv 인데 속은 MP4 인 파일 ---
+    # 실제로 이런 배포본이 있다. 이름만 믿으면 MKV 전용 기능이 말없이 사라져
+    # 고장으로 보인다. 우리는 이름이 아니라 앞머리 내용을 보고 가린다.
+    shutil.copy(FIXTURES / "sample.mp4", FIXTURES / "mislabelled.mkv")
 
     # --- 자막이 하나도 없는 영상 ---
     # '자막이 없다' 와 '우리가 못 읽었다' 는 다른 일이고, 자막이 없다고 해서

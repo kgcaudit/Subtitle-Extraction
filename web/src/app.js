@@ -70,6 +70,8 @@ const ui = {
   cutAt: document.getElementById('cutAt'),
   cut: document.getElementById('cut'),
   build: document.getElementById('build'),
+  cutRow: document.getElementById('cutRow'),
+  cutWhy: document.getElementById('cutWhy'),
 };
 
 /** 그림 자막 인식 설정. 측정해 보면 자료에 따라 최선이 달라 고를 수 있게 했다. */
@@ -154,6 +156,28 @@ function showProgress(ratio) {
  */
 function showWork(label) {
   ui.extract.textContent = label ?? '선택한 자막 추출';
+}
+
+/** 확장자별로 기대되는 속. 이름과 속이 다르면 화면에 알려 준다. */
+const EXPECTED_FORMAT = {
+  mkv: ['mkv', 'webm', 'mka', 'mks'],
+  mp4: ['mp4', 'm4v', 'mov', 'm4a'],
+  sup: ['sup'],
+  vobsub: ['sub'],
+};
+
+/**
+ * 이름과 속이 다를 때만 속을 적는다.
+ *
+ * 이름이 `.mkv` 인데 속은 MP4 인 파일이 실제로 있다. 그러면 MKV 에서만 되는
+ * 기능이 조용히 사라져 고장으로 보인다.
+ */
+function formatNote(container, name) {
+  const dot = name.lastIndexOf('.');
+  const extension = dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
+  const expected = EXPECTED_FORMAT[container];
+  if (!expected || expected.includes(extension)) return '';
+  return ` · 속은 ${container.toUpperCase()}`;
 }
 
 /** 1.2GB 처럼 사람이 읽는 크기로. */
@@ -307,10 +331,23 @@ function updateTrackCount() {
  */
 function renderCutSection() {
   if (!ui.cutSection) return;
-  ui.cutSection.hidden = state.container !== 'mkv';
+  // 영상 파일이면 칸은 늘 보여 준다. 안 되는 형식이면 **까닭을 적는다** —
+  // 말없이 사라지면 고장으로 보인다(실제로 그렇게 헤맸다).
+  const isVideo = state.container === 'mkv' || state.container === 'mp4';
+  const canCut = state.container === 'mkv';
+  ui.cutSection.hidden = !isVideo;
+  if (ui.cutRow) ui.cutRow.hidden = !canCut;
+  if (ui.cutWhy) {
+    ui.cutWhy.hidden = canCut;
+    ui.cutWhy.textContent = canCut ? '' : CUT_UNSUPPORTED;
+  }
   if (ui.cut) ui.cut.disabled = state.busy;
   if (ui.cutAt) ui.cutAt.disabled = state.busy;
 }
+
+const CUT_UNSUPPORTED =
+  '앞부분 잘라내기는 MKV · WebM 에서만 됩니다. 이 파일은 속이 MP4 입니다 — ' +
+  '이름이 .mkv 여도 안은 다를 수 있어, 저희는 이름이 아니라 내용을 보고 가립니다.';
 
 function trackLanguage(track) {
   return (track.language || 'und').toUpperCase();
@@ -597,11 +634,11 @@ async function openFiles(files) {
  * 보이면 가릴 수가 없다. 영상·소리를 찾았다면 읽기는 제대로 된 것이다.
  */
 function foundNote(container, others) {
-  if (!others) return '';
+  // MP4 쪽은 자막 아닌 트랙을 세지 않는다. 그래도 '무엇으로 읽었는지' 는 적는다.
   const parts = [container.toUpperCase()];
-  if (others.video) parts.push(`영상 ${others.video}`);
-  if (others.audio) parts.push(`소리 ${others.audio}`);
-  if (others.other) parts.push(`그 밖 ${others.other}`);
+  if (others?.video) parts.push(`영상 ${others.video}`);
+  if (others?.audio) parts.push(`소리 ${others.audio}`);
+  if (others?.other) parts.push(`그 밖 ${others.other}`);
   return ` (${parts.join(' · ')})`;
 }
 
@@ -622,6 +659,7 @@ async function openFile(file, indexText = null, indexName = null) {
     state.tracks = tracks;
     state.context = context;
     renderCutSection();
+    ui.openMeta.textContent = `${fileSize(file.size)}${formatNote(container, file.name)}`;
 
     // 트랙이 몇 개 없으면 다 켜 두는 게 편하다. 스물 몇 개씩 되는 영화도 있는데
     // 그때 전부 켜 두면 누르는 순간 필요 없는 것까지 다 뽑는다.
