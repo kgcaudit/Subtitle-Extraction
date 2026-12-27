@@ -232,7 +232,7 @@ h2 {
 }
 
 h3 {
-  margin: 0 0 6px;
+  margin: 20px 0 8px;
   font-size: 15px;
   font-weight: 650;
   color: var(--on-surface-variant);
@@ -364,7 +364,7 @@ button.danger:hover:not(:disabled) { background: var(--error-container); }
 
 .card + .card { margin-top: 10px; }
 
-.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 
 .row {
   display: flex;
@@ -643,17 +643,89 @@ select, input[type="text"] {
 
 input[type="text"] { font-variant-numeric: tabular-nums; }
 
-/* --- 한 줄짜리 입력 + 단추 ---------------------------------------------- */
+/* --- 고치기 ------------------------------------------------------------- */
 
-.cutrow {
+.field input, .field select { width: 100%; min-width: 0; }
+
+.fix-length { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.fix-length .hint { grid-column: 1 / -1; margin: 0; }
+.fix-left {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-weight: 600;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+.fix-left:empty { display: none; }
+
+.fix-track {
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: var(--container-lowest);
+}
+.fix-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 12px;
+  min-height: var(--touch);
+  padding: 10px 12px;
+  cursor: pointer;
 }
+.fix-head input, .fix-flag input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--primary);
+}
+.fix-head .row-title, .fix-head .row-detail { display: block; overflow-wrap: anywhere; }
+/* 뺀 트랙은 흐리게만 하지 않고 줄도 긋는다 — 흐림만으로는 '못 고른다' 로 읽힌다. */
+.fix-track.gone .tile, .fix-track.gone .row-main { opacity: 0.5; }
+.fix-track.gone .row-title { text-decoration: line-through; }
 
-.cutrow label { font-size: 14px; color: var(--on-surface-variant); }
-.cutrow input { width: 128px; flex: none; }
+.fix-more { border-top: 1px solid var(--outline-variant); }
+.fix-more > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 14px;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+}
+.fix-more > summary::before { content: '▸'; margin-right: 8px; color: var(--outline); }
+.fix-more[open] > summary::before { content: '▾'; }
+.fix-more-body { display: grid; gap: 10px; padding: 0 12px 12px; }
+.fix-flags { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.fix-flag { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; }
+.fix-flag[hidden] { display: none; }
+
+.fix-chapter { min-width: 0; display: flex; gap: 6px; align-items: center; }
+.fix-chapter input { flex: 1; min-width: 0; }
+.fix-chapter input.time { flex: 0 0 104px; }
+#fixChapters + .toolbar { margin: 10px 0 0; }
+#chapterEdit { min-width: 0; }
+#chapterEdit .hint { margin: 0 0 10px; }
+#fixTracks { margin-top: 10px; }
+
+/* 고칠 것이 여럿이면 글이 길다. 좁은 화면에서는 글을 단추 윗줄로 올린다. */
+@media (max-width: 599px) {
+  #fixSection .actionbar-row { flex-wrap: wrap; }
+  #fixCount { flex-basis: 100%; }
+  #fixSave { flex: 1; }
+}
+#fixCount.error { color: var(--error); }
+
+/* --- 표지 그림 ----------------------------------------------------------- */
+
+.file-card { display: flex; gap: 14px; align-items: flex-start; }
+.file-card img {
+  flex: none;
+  max-width: 96px;
+  max-height: 128px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--outline-variant);
+}
+.file-card img[hidden] { display: none; }
 
 .saveto {
   display: flex;
@@ -714,5 +786,6 @@ input[type="text"] { font-variant-numeric: tabular-nums; }
   .drop { padding: 32px 24px; }
   .summary-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
   .summary-grid .card + .card { margin-top: 0; }
-  .cutrow input { width: 160px; }
+  .fix-more-body { grid-template-columns: 1fr 1fr; }
+  .fix-flags { grid-column: 1 / -1; }
 }

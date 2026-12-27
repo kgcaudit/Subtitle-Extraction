@@ -17,9 +17,11 @@ import { OcrPool, pickLanguage } from './ocr.js';
 import { tidy } from './postprocess.js';
 import { render, formatTimestamp } from './srt.js';
 import { makeZip } from './zip.js';
-import { planTrim, trimmedBlob, writeTrimmed } from './mkvTrim.js';
-import { cutBlob, formatTime, parseTime, planCut, writeCut } from './mkvCut.js';
-import { mp4CutBlob, planMp4Cut, writeMp4Cut } from './mp4Cut.js';
+import { planTrim, voidEdits, writeTrimmed } from './mkvTrim.js';
+import { solidBlob } from './mkvEdit.js';
+import { formatTime } from './mkvCut.js';
+import { fixedBlob, planFixes, writeFixed } from './fix.js';
+import { FixPanel } from './fixPanel.js';
 import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from './label.js';
 // parts.js 에도 trackBadges 가 있다(종류 타일용). 이름이 겹치니 통째로 들여온다.
 import * as parts from './parts.js';
@@ -72,12 +74,28 @@ const ui = {
   pickDir: document.getElementById('pickDir'),
   clearDir: document.getElementById('clearDir'),
   trim: document.getElementById('trim'),
-  cutSection: document.getElementById('cutSection'),
+  fixSection: document.getElementById('fixSection'),
   cutAt: document.getElementById('cutAt'),
-  cut: document.getElementById('cut'),
+  cutEnd: document.getElementById('cutEnd'),
+  cutLeft: document.getElementById('cutLeft'),
+  cutKeyframe: document.getElementById('cutKeyframe'),
+  fixTitle: document.getElementById('fixTitle'),
+  fixTitleField: document.getElementById('fixTitleField'),
+  fixTracks: document.getElementById('fixTracks'),
+  fixMkvOnly: document.getElementById('fixMkvOnly'),
+  fixChapterFold: document.getElementById('fixChapterFold'),
+  fixChapterSummary: document.getElementById('fixChapterSummary'),
+  chapterLocked: document.getElementById('chapterLocked'),
+  chapterEdit: document.getElementById('chapterEdit'),
+  fixChapters: document.getElementById('fixChapters'),
+  chapterAdd: document.getElementById('chapterAdd'),
+  fixBar: document.getElementById('fixBar'),
+  fixFill: document.getElementById('fixFill'),
+  fixCount: document.getElementById('fixCount'),
+  fixReset: document.getElementById('fixReset'),
+  fixSave: document.getElementById('fixSave'),
+  fileCover: document.getElementById('fileCover'),
   build: document.getElementById('build'),
-  cutRow: document.getElementById('cutRow'),
-  cutWhy: document.getElementById('cutWhy'),
   topMark: document.getElementById('topMark'),
   insideSection: document.getElementById('insideSection'),
   fileTitle: document.getElementById('fileTitle'),
@@ -134,6 +152,10 @@ const state = {
   // 오래 걸리는 일(자막 빼기·앞부분 자르기)을 멈추라는 표시.
   stopWork: false,
   languageNotice: null,
+  // 「고치기」 에 적어 둔 것. 저장을 눌러야 실제로 쓴다.
+  fix: { summary: [], error: null, changes: null },
+  fixing: false,
+  saving: false,
 };
 
 let assetsPromise = null;
@@ -160,7 +182,7 @@ function sayWaiting(message) {
 function showProgress(ratio) {
   // 페이지 맨 위의 막대와, 화면을 따라다니는 실행 막대 양쪽에 같이 그린다.
   // 자막이 많은 파일에서는 위쪽 막대가 몇 화면 위에 있어 보이지 않는다.
-  const bars = [[ui.bar, ui.barFill], [ui.extractBar, ui.extractFill]];
+  const bars = [[ui.bar, ui.barFill], [ui.extractBar, ui.extractFill], [ui.fixBar, ui.fixFill]];
   if (ratio === null) {
     for (const [bar] of bars) if (bar) bar.hidden = true;
     return;
@@ -289,7 +311,29 @@ async function showInside(file) {
     parts.renderTags(tags, ui.tagList);
   }
 
+  showCover(file, structure.attachments);
+  fixPanel.open(CAN_FIX.has(structure.container) ? structure : null);
   ui.insideSection.hidden = false;
+}
+
+/** 고칠 수 있는 그릇. */
+const CAN_FIX = new Set(['mkv', 'mp4']);
+
+/**
+ * 표지 그림을 보여 준다.
+ *
+ * MKV 는 `cover.jpg` 같은 **이름으로** 표지를 가린다(규격의 약속). 그림이지만
+ * 표지라는 말이 없는 첨부는 표지로 치지 않는다.
+ */
+function showCover(file, attachments) {
+  ui.fileCover.hidden = true;
+  const cover = attachments.find((one) => one.cover)
+    ?? attachments.find((one) => /^(small_)?cover/i.test(one.name) && /^image\//.test(one.mime));
+  if (!cover) return;
+  const url = URL.createObjectURL(attachmentBlob(file, cover));
+  ui.fileCover.onload = () => { ui.fileCover.hidden = false; URL.revokeObjectURL(url); };
+  ui.fileCover.onerror = () => URL.revokeObjectURL(url);
+  ui.fileCover.src = url;
 }
 
 /**
@@ -376,7 +420,8 @@ function setBusy(busy) {
   if (!busy) showWork(null);
   if (ui.trackCount) updateTrackCount();
   if (ui.downloadZip) updateResultCount();
-  renderCutSection();
+  fixPanel.setBusy(busy);
+  renderFixBar();
   ui.file.disabled = busy;
   if (ui.ocrLang) ui.ocrLang.disabled = busy;
   if (ui.ocrFit) ui.ocrFit.disabled = busy;
@@ -487,35 +532,24 @@ function updateTrackCount() {
   }
 }
 
-/**
- * 잘라내기 칸을 보일지 정한다.
- *
- * 자막 목록을 그리는 흐름에서 떼어 두었다. 자막을 하나도 못 찾았다고 해서 영상
- * 자르기까지 사라질 이유가 없는데, 한데 묶여 있으면 그렇게 된다.
- */
-/** 앞부분을 잘라낼 수 있는 그릇. 그릇마다 자르는 방법이 다르다. */
-const CUTTERS = {
-  mkv: { plan: planCut, blob: cutBlob, write: writeCut },
-  mp4: { plan: planMp4Cut, blob: mp4CutBlob, write: writeMp4Cut },
-};
-
-function renderCutSection() {
-  if (!ui.cutSection) return;
-  // 영상 파일이면 칸은 늘 보여 준다. 안 되는 형식이면 **까닭을 적는다** —
-  // 말없이 사라지면 고장으로 보인다(실제로 그렇게 헤맸다).
-  const isVideo = state.container === 'mkv' || state.container === 'mp4';
-  const canCut = Boolean(CUTTERS[state.container]);
-  ui.cutSection.hidden = !isVideo;
-  if (ui.cutRow) ui.cutRow.hidden = !canCut;
-  if (ui.cutWhy) {
-    ui.cutWhy.hidden = canCut;
-    ui.cutWhy.textContent = canCut ? '' : CUT_UNSUPPORTED;
-  }
-  if (ui.cut) ui.cut.disabled = state.busy;
-  if (ui.cutAt) ui.cutAt.disabled = state.busy;
+/** 고치기 막대: 무엇이 바뀌는지 말로 적고, 바뀐 것이 있을 때만 저장을 연다. */
+function renderFixBar() {
+  const { summary, error } = state.fix;
+  const pending = Boolean(error) || summary.length > 0;
+  ui.fixCount.textContent = error ? error.message : summary.join(' · ') || '아직 고친 것이 없습니다';
+  ui.fixCount.classList.toggle('error', Boolean(error));
+  // 저장하는 동안에는 같은 단추가 '멈추기' 다.
+  ui.fixSave.disabled = state.busy ? !state.saving : !pending;
+  ui.fixReset.hidden = !pending || state.busy;
 }
 
-const CUT_UNSUPPORTED = '이 형식은 앞부분 잘라내기를 아직 못 합니다.';
+const fixPanel = new FixPanel(ui, (result) => {
+  state.fix = { summary: result.summary, error: result.error ?? null, changes: result.changes };
+  // 고치기 시작하면 그 막대가 '지금 할 일' 이다.
+  state.fixing = Boolean(result.error) || result.summary.length > 0;
+  renderFixBar();
+  dockBars();
+});
 
 function trackLanguage(track) {
   return (track.language || 'und').toUpperCase();
@@ -627,6 +661,7 @@ function addResult(fileName, cues) {
   item.append(head, preview);
   ui.results.append(item);
   ui.resultSection.hidden = false;
+  state.fixing = false;                     // 결과가 나왔으니 '받기' 가 지금 할 일이다
   dockBars();
   updateResultCount();
 }
@@ -760,10 +795,12 @@ function saveBlob(blob, fileName) {
  * 둘 다 붙이면 서로 포개진다.
  */
 function dockBars() {
-  const showingResults = !ui.resultSection.hidden;
+  const fixing = state.fixing && !ui.fixSection.hidden;
+  const showingResults = !fixing && !ui.resultSection.hidden;
+  ui.fixSection.querySelector('.actionbar').classList.toggle('docked', fixing);
   const trackBar = ui.trackSection.querySelector('.actionbar');
   const resultBar = ui.resultSection.querySelector('.actionbar');
-  trackBar?.classList.toggle('docked', !showingResults && !ui.trackSection.hidden);
+  trackBar?.classList.toggle('docked', !fixing && !showingResults && !ui.trackSection.hidden);
   resultBar?.classList.toggle('docked', showingResults);
 }
 
@@ -836,6 +873,7 @@ async function openFile(file, indexText = null, indexName = null) {
   clearResults();
   ui.trackSection.hidden = true;
   ui.insideSection.hidden = true;
+  fixPanel.open(null);
   setBusy(true);
   say(`${file.name} — 자막 트랙을 찾는 중…`);
 
@@ -844,7 +882,6 @@ async function openFile(file, indexText = null, indexName = null) {
     state.container = container;
     state.tracks = tracks;
     state.context = context;
-    renderCutSection();
     ui.openMeta.textContent = `${fileSize(file.size)}${formatNote(container, file.name)}`;
     await showInside(file);
 
@@ -1001,9 +1038,12 @@ async function trimSelected() {
       say(`'${handle.name}' 에 저장했습니다 — ${names} 자막을 뺐습니다.`);
       sayInBar(`'${handle.name}' 저장함`);
     } else {
-      // 엮는 것은 거의 공짜다(원본 조각을 참조만 한다). 실제 복사는 브라우저가
-      // 내려받으며 한다 — 그동안의 진행은 브라우저가 보여 준다.
-      saveBlob(trimmedBlob(state.file, plan), outputName);
+      // 고칠 곳이 적으면 원본 조각을 참조만 하고, 자막을 여럿 빼 수만 군데가 되면
+      // 덩이째 고쳐 엮는다(mkvEdit.js). 조각이 너무 많은 Blob 은 읽히지 않는다.
+      saveBlob(await solidBlob(state.file, voidEdits(plan), undefined, {
+        onProgress: (done, total) => showProgress(total ? done / total : null),
+        shouldStop: () => state.stopWork,
+      }), outputName);
       say(`'${outputName}' 내려받기를 시작했습니다 — ${names} 자막을 뺐습니다.`);
       sayInBar('내려받기 시작함');
     }
@@ -1020,64 +1060,70 @@ async function trimSelected() {
 }
 
 /**
- * 영상 앞부분을 잘라낸다.
+ * 「고치기」 에 적어 둔 것을 한 번에 저장한다.
  *
- * 자막 빼기와 달리 바이트가 실제로 줄어든다. 그래도 다시 엮지는 않는다 —
- * 남는 것이 전부 같은 양만큼 앞으로 당겨질 뿐이라, 위치 값은 '빼기 한 번' 으로
- * 고쳐진다(mkvCut.js).
+ * 다시 엮거나 압축하지 않는다. 여러 고침을 겹쳐 두었다가 쓰는 일은 한 번만 한다
+ * (fix.js).
  */
-async function cutFront() {
-  const cutter = CUTTERS[state.container];
-  if (!state.file || state.busy || !cutter) return;
-
-  const wantMs = parseTime(ui.cutAt.value);
-  if (wantMs === null || wantMs <= 0) {
-    say("잘라낼 지점을 '1:30' 이나 '90' 처럼 적어 주세요.", true);
-    ui.cutAt.focus();
+async function saveFixes() {
+  if (!state.file || state.busy) return;
+  const { changes, summary, error } = state.fix;
+  if (error) {
+    say(error.message, true);
+    error.input?.focus();
     return;
   }
+  if (!summary.length) return;
 
   const dot = state.file.name.lastIndexOf('.');
-  const outputName = `${state.file.name.slice(0, dot)}.cut${state.file.name.slice(dot)}`;
+  const cut = dot < 0 ? state.file.name.length : dot;
+  const outputName = `${state.file.name.slice(0, cut)}.edited${state.file.name.slice(cut)}`;
   const handle = await askWhereToSave(outputName);
   if (handle === false) return;              // 사용자가 창을 닫았다
 
-  setBusy(true);
+  state.saving = true;
   state.stopWork = false;
-  ui.cut.disabled = false;
-  ui.cut.textContent = '멈추기';
+  setBusy(true);
+  ui.fixSave.textContent = '멈추기';
+  const watch = {
+    onProgress: (done, total) => {
+      if (state.stopWork) throw new DOMException('사용자가 멈췄습니다', 'AbortError');
+      showProgress(total ? done / total : null);
+    },
+    shouldStop: () => state.stopWork,
+  };
   let writable = null;
 
   try {
-    say(`${formatTime(wantMs)} 까지 잘라낼 자리를 찾는 중…`);
-    const plan = await cutter.plan(state.file, wantMs,
-                                   (done, total) => showProgress(total ? done / total : null));
+    const plan = await planFixes(state.file, state.container, changes, {
+      ...watch, onStep: (label) => { say(`${label}…`); ui.fixCount.textContent = `${label}…`; },
+    });
     // MP4 는 요청한 바로 그 시각에서 잘린다(편집 목록). MKV 는 키프레임까지만.
-    const where = plan.prerollMs === undefined
-      ? `${formatTime(plan.cutMs)} 지점(키프레임)에서 자릅니다`
-      : `정확히 ${formatTime(plan.cutMs)} 에서 자릅니다`;
+    const where = plan.cutMs === null ? ''
+      : plan.exact ? ` 정확히 ${formatTime(plan.cutMs)} 에서 시작합니다.`
+        : ` 시작은 ${formatTime(plan.cutMs)} 지점(키프레임)입니다.`;
+    const done = summary.join(' · ');
 
+    say('새 파일을 쓰는 중…');
+    ui.fixCount.textContent = '쓰는 중…';
     if (handle) {
       writable = await handle.createWritable();
-      say(`${where} — 새 파일을 쓰는 중…`);
-      await cutter.write(state.file, plan, writable, {
-        onProgress: (done, total) => showProgress(total ? done / total : null),
-        shouldStop: () => state.stopWork,
-      });
+      await writeFixed(plan, writable, watch);
       await writable.close();
       writable = null;
-      say(`'${handle.name}' 에 저장했습니다 — ${where.replace('자릅니다', '잘랐습니다')}.`);
+      say(`'${handle.name}' 에 저장했습니다 — ${done}.${where}`);
     } else {
-      saveBlob(cutter.blob(state.file, plan), outputName);
-      say(`'${outputName}' 내려받기를 시작했습니다 — ${where.replace('자릅니다', '잘랐습니다')}.`);
+      saveBlob(await fixedBlob(plan, watch), outputName);
+      say(`'${outputName}' 내려받기를 시작했습니다 — ${done}.${where}`);
     }
-  } catch (error) {
+  } catch (failure) {
     await writable?.abort?.().catch(() => {});
-    if (error?.name === 'AbortError') say('멈췄습니다. 만들던 파일은 지웠습니다.');
-    else say(`잘라내지 못했습니다: ${error.message}`, true);
+    if (failure?.name === 'AbortError') say('멈췄습니다. 만들던 파일은 지웠습니다.');
+    else say(`고치지 못했습니다: ${failure.message}`, true);
   } finally {
     showProgress(null);
-    ui.cut.textContent = '잘라내기';
+    state.saving = false;
+    ui.fixSave.textContent = '고친 영상 저장';
     setBusy(false);
   }
 }
@@ -1086,12 +1132,24 @@ async function cutFront() {
  * 저장할 곳을 묻는다. 창이 없는 브라우저(아이폰)에서는 null 을 돌려주어
  * 나중에 평소처럼 내려받게 한다. 사용자가 창을 닫으면 false.
  */
+const VIDEO_TYPES = {
+  mkv: 'video/x-matroska', webm: 'video/webm', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime',
+};
+
+function saveTypes(name) {
+  const extension = name.split('.').pop().toLowerCase();
+  const mime = VIDEO_TYPES[extension];
+  return mime ? { types: [{ description: '영상', accept: { [mime]: [`.${extension}`] } }] } : {};
+}
+
 async function askWhereToSave(suggestedName) {
   if (!canPickSaveFile()) return null;
   try {
     return await globalThis.showSaveFilePicker({
       suggestedName,
-      types: [{ description: 'Matroska 영상', accept: { 'video/x-matroska': ['.mkv', '.webm'] } }],
+      // 형식 이름을 실제 확장자에 맞춘다. MKV 로만 적어 두었더니 MP4 를 저장할 때
+      // 이름 뒤에 .mkv 를 덧붙이는 일이 생길 수 있었다.
+      ...saveTypes(suggestedName),
     });
   } catch (error) {
     if (error?.name !== 'AbortError') say(`저장할 곳을 정하지 못했습니다: ${error.message}`, true);
@@ -1201,13 +1259,14 @@ ui.trim.addEventListener('click', () => {
   else trimSelected();
 });
 
-ui.cut.addEventListener('click', () => {
-  if (state.busy) state.stopWork = true;
-  else cutFront();
+ui.fixSave.addEventListener('click', () => {
+  if (state.saving) state.stopWork = true;
+  else saveFixes();
 });
-ui.cutAt.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && !state.busy) cutFront();
-});
+ui.fixReset.addEventListener('click', () => fixPanel.open(state.structure));
+for (const input of [ui.cutAt, ui.cutEnd]) {
+  input.addEventListener('keydown', (event) => { if (event.key === 'Enter') saveFixes(); });
+}
 
 ui.pickDir.addEventListener('click', async () => {
   try {

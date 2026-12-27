@@ -6,6 +6,8 @@
 <title>OLO Workbench</title>
 <meta name="theme-color" content="#b95b3b">
 <link rel="stylesheet" href="styles.css">
+<!-- 탭 표식. 파일로 두면 하나 더 실어 날라야 해서 글로 박는다: 흙빛 바탕의 흰 자국. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23b95b3b'/%3E%3Cpath d='M5 8h14M5 12h9M5 16h12' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
 
@@ -89,13 +91,16 @@
   <section id="insideSection" hidden>
     <h2>이 파일에 뭐가 들었나</h2>
 
-    <div class="card" id="fileCard">
-      <div class="row-title">
-        <span id="fileTitle"></span>
+    <div class="card file-card" id="fileCard">
+      <img id="fileCover" alt="표지 그림" hidden>
+      <div class="row-main">
+        <div class="row-title">
+          <span id="fileTitle"></span>
+        </div>
+        <div class="row-detail" id="fileFacts"></div>
+        <div class="row-detail" id="fileParts"></div>
+        <p class="hint" id="fileMade" hidden></p>
       </div>
-      <div class="row-detail" id="fileFacts"></div>
-      <div class="row-detail" id="fileParts"></div>
-      <p class="hint" id="fileMade" hidden></p>
     </div>
 
     <h3>트랙</h3>
@@ -153,22 +158,54 @@
     </div>
   </section>
 
-  <!-- 앞부분 잘라내기. 영상 자체를 손대는 일이라 자막 고르기와 떼어 둔다. -->
-  <section id="cutSection" hidden>
-    <h2>앞부분 잘라내기</h2>
-    <p class="hint">영상 앞쪽을 잘라 버린 새 파일을 만듭니다. <strong>자막과 챕터도 같이 당겨집니다.</strong>
-      원본은 건드리지 않습니다. <strong>MP4 는 <code>1:30.5</code> 처럼 초 아래까지 정확히</strong>
-      잘리고, MKV·WebM 은 키프레임까지만 됩니다.</p>
-    <div class="cutrow" id="cutRow">
-      <label for="cutAt">여기까지 버리기</label>
-      <input id="cutAt" type="text" inputmode="text" autocomplete="off" placeholder="1:30.5">
-      <button id="cut" type="button">잘라내기</button>
+  <!-- 고치기. 고칠 것을 다 적어 두고 저장은 한 번만 한다 — 큰 영상을 고칠
+       때마다 새로 쓰면 셋만 고쳐도 세 번을 기다려야 한다(fixPanel.js). -->
+  <section id="fixSection" hidden>
+    <h2>고치기</h2>
+    <p class="hint">고칠 것을 다 정한 뒤 <strong>한 번에 저장</strong>합니다. 원본은 그대로 두고 새 파일을
+      만들며, 다시 압축하지 않아 <strong>화질과 음질이 그대로</strong>입니다.</p>
+
+    <h3>길이</h3>
+    <div class="card fix-length">
+      <label class="field" for="cutAt"><span>여기서 시작</span>
+        <input id="cutAt" type="text" inputmode="text" autocomplete="off" placeholder="0:00"></label>
+      <label class="field" for="cutEnd"><span>여기서 끝</span>
+        <input id="cutEnd" type="text" inputmode="text" autocomplete="off" placeholder="끝까지"></label>
+      <p class="fix-left" id="cutLeft" aria-live="polite"></p>
+      <p class="hint"><code>1:30</code> 은 1분 30초, <code>1:30.5</code> 처럼 초 아래도 됩니다. 자막과 챕터도 같이 맞춰집니다.
+        <span id="cutKeyframe">MKV·WebM 의 시작은 가까운 <strong>키프레임</strong>에 맞춰져 몇 초 어긋날 수 있습니다.</span></p>
     </div>
-    <!-- MKV 가 아니면 감추지 말고 까닭을 말한다. 말없이 사라지면 고장으로 보인다. -->
-    <p class="hint" id="cutWhy" hidden></p>
-    <p class="hint" id="cutNote">분:초 로 적거나(<code>1:30</code>), 숫자만 적으면 초로 봅니다.
-      실제로는 그 언저리의 <strong>키프레임</strong>에서 잘려, 몇 초 어긋날 수 있습니다.
-      자른 뒤 어디서 잘렸는지 알려 드립니다.</p>
+
+    <h3>제목과 트랙</h3>
+    <label class="field" id="fixTitleField" for="fixTitle"><span>영상 제목</span>
+      <input id="fixTitle" type="text" autocomplete="off" placeholder="제목 없음"></label>
+    <p class="hint">뺄 트랙은 체크를 끄세요. 재생 목록에서 사라지지만 <strong>파일 크기는 거의
+      그대로</strong>입니다.</p>
+    <ul class="rows" id="fixTracks"></ul>
+    <!-- 안 되는 것은 감추지 말고 까닭을 말한다. 말없이 사라지면 고장으로 보인다. -->
+    <p class="hint" id="fixMkvOnly" hidden>제목·이름·언어·챕터 고치기는 MKV·WebM 에서만 됩니다.
+      이 파일은 속이 MP4 라 길이와 트랙만 고칠 수 있습니다.</p>
+
+    <details class="fold" id="fixChapterFold">
+      <summary id="fixChapterSummary">챕터 넣기</summary>
+      <div class="fold-body">
+        <p class="hint" id="chapterLocked" hidden></p>
+        <div id="chapterEdit">
+          <p class="hint">시각은 <strong>자르기 전 원본</strong>을 기준으로 적습니다.</p>
+          <ul class="rows" id="fixChapters"></ul>
+          <div class="toolbar"><button id="chapterAdd" type="button">챕터 더하기</button></div>
+        </div>
+      </div>
+    </details>
+
+    <div class="actionbar">
+      <div class="actionbar-bar" id="fixBar" hidden><div class="actionbar-fill" id="fixFill"></div></div>
+      <div class="actionbar-row">
+        <span class="count" id="fixCount" aria-live="polite"></span>
+        <button id="fixReset" type="button" hidden>되돌리기</button>
+        <button class="primary" id="fixSave" type="button">고친 영상 저장</button>
+      </div>
+    </div>
   </section>
 
   <section id="resultSection" hidden>

@@ -888,16 +888,16 @@ test('앞부분을 잘라내면 길이가 줄고 자막이 당겨진다', { time
       () => document.querySelectorAll('#tracks .track').length === 2,
       { timeout: 30000 },
     );
-    assert.ok(await page.isVisible('#cutSection'), 'MKV 인데 잘라내기 칸이 없습니다');
+    assert.ok(await page.isVisible('#fixSection'), 'MKV 인데 잘라내기 칸이 없습니다');
 
     await page.fill('#cutAt', '10');
-    await page.click('#cut');
+    await page.click('#fixSave');
     await page.waitForFunction(
       () => document.getElementById('status').textContent.includes('저장했습니다'),
       { timeout: 120000 },
     );
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
-    assert.match(await page.evaluate(() => window.__savedAs), /\.cut\.mkv$/);
+    assert.match(await page.evaluate(() => window.__savedAs), /\.edited\.mkv$/);
 
     const checked = await page.evaluate(async () => {
       const { listSubtitleTracks, readSamplesForTracks } = await import('./src/mkv.js');
@@ -927,7 +927,7 @@ test('시간이 아닌 것을 적으면 자르지 않고 알려 준다', { timeo
       { timeout: 30000 },
     );
     await page.fill('#cutAt', '한참');
-    await page.click('#cut');
+    await page.click('#fixSave');
     await page.waitForFunction(
       () => document.getElementById('status').classList.contains('error'),
       { timeout: 10000 },
@@ -961,8 +961,9 @@ test('자막이 없어도 무엇을 찾았는지 알려 주고, 잘라내기는 
     assert.match(status, /소리 1/);
 
     assert.ok(await page.isHidden('#trackSection'), '자막이 없으면 트랙 칸은 감춘다');
-    assert.ok(await page.isVisible('#cutSection'), '자막이 없어도 잘라내기는 쓸 수 있어야 합니다');
-    assert.ok(!(await page.isDisabled('#cut')));
+    assert.ok(await page.isVisible('#fixSection'), '자막이 없어도 잘라내기는 쓸 수 있어야 합니다');
+    await page.fill('#cutEnd', '1');
+    assert.ok(!(await page.isDisabled('#fixSave')));
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
@@ -987,8 +988,8 @@ test('이름과 속이 다르면 그렇다고 말해 준다', { timeout: 300000 
     assert.match(await page.textContent('#openMeta'), /속은 MP4/);
 
     // 속이 MP4 라도 잘라내기는 된다. 칸이 그대로 쓸 수 있어야 한다.
-    assert.ok(await page.isVisible('#cutSection'), '칸을 통째로 감추면 고장으로 보입니다');
-    assert.ok(await page.isVisible('#cutRow'), 'MP4 도 자를 수 있으니 입력 칸이 있어야 합니다');
+    assert.ok(await page.isVisible('#fixSection'), '칸을 통째로 감추면 고장으로 보입니다');
+    assert.ok(await page.isVisible('#cutAt'), 'MP4 도 자를 수 있으니 입력 칸이 있어야 합니다');
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
@@ -1023,16 +1024,16 @@ test('MP4 도 앞부분을 잘라내면 길이가 줄고 자막이 당겨진다'
       () => document.querySelectorAll('#tracks .track').length === 1,
       { timeout: 30000 },
     );
-    assert.ok(await page.isVisible('#cutRow'), 'MP4 인데 잘라내기 칸을 쓸 수 없습니다');
+    assert.ok(await page.isVisible('#cutAt'), 'MP4 인데 잘라내기 칸을 쓸 수 없습니다');
 
     await page.fill('#cutAt', '10');
-    await page.click('#cut');
+    await page.click('#fixSave');
     await page.waitForFunction(
       () => document.getElementById('status').textContent.includes('저장했습니다'),
       { timeout: 120000 },
     );
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
-    assert.match(await page.evaluate(() => window.__savedAs), /\.cut\.mp4$/);
+    assert.match(await page.evaluate(() => window.__savedAs), /\.edited\.mp4$/);
 
     const checked = await page.evaluate(async () => {
       const { probeMp4 } = await import('./src/mp4.js');
