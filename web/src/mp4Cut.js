@@ -27,8 +27,21 @@ const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'udt
  * 것들이라 통째로 뺀다 — 틀린 채로 두느니 없는 편이 낫다.
  */
 const DROP = new Set(['sdtp', 'sbgp', 'sgpd', 'subs', 'cslg', 'stps', 'edts']);
+// edts 는 '버리는' 것이 아니라 **다시 쓴다**(makeEdts). 원본 값에는 AAC 앞머리
+// 보정 같은 것이 들어 있어, 그냥 버리면 소리가 그만큼 어긋난다.
 
 const VIDEO_HANDLER = 'vide';
+
+/**
+ * 글자 자막 트랙. 여기서는 편집 목록을 쓰지 않는다.
+ *
+ * 자막 조각은 드문드문하고 길다(빈 조각 하나가 몇 초씩 간다). 그런 트랙에
+ * 편집 목록을 걸면 **ffmpeg 이 media_time 을 조각 경계까지 올려 버린다** —
+ * 실측: 0.345초라고 적었는데 3초로 읽어, 자막이 2.655초 일찍 떴다. 그래서
+ * 자막은 **첫 조각의 길이를 줄이는** 쪽으로 맞춘다. 조각 길이표(stts)는
+ * 편집 목록을 안 보는 읽개까지 똑같이 읽으므로, 양쪽 다 맞는다.
+ */
+const TEXT_HANDLERS = new Set(['sbtl', 'text', 'subt', 'clcp']);
 
 /** 상자 하나를 읽는다. 머리말은 8바이트, 큰 상자는 16바이트다. */
 function readBox(bytes, offset, limit) {
@@ -183,6 +196,45 @@ export { boxes, findBox, readBox };
 
 // --- 트랙 읽기 -------------------------------------------------------------
 
+/**
+ * 원본 편집 목록의 `media_time`. 없으면 0.
+ *
+ * 여기에는 AAC 앞머리(priming) 보정 같은 값이 들어 있다. 실측한 파일의 소리
+ * 트랙은 1024(44100 눈금에서 23밀리초)였다. 이걸 무시하면 소리가 23밀리초
+ * 어긋난다 — 우리가 실제로 그러고 있었다.
+ */
+function editOffsetOf(bytes, trak) {
+  const edts = findBox(bytes, trak.dataStart, trak.end, 'edts');
+  const elst = edts && findBox(bytes, edts.dataStart, edts.end, 'elst');
+  if (!elst || entriesOf(bytes, elst) < 1) return 0;
+  const version = bytes[elst.dataStart];
+  const at = elst.dataStart + 8 + (version === 1 ? 8 : 4);
+  const raw = version === 1 ? u64(bytes, at) : u32(bytes, at);
+  const signed = version === 1 ? raw : (raw > 0x7fffffff ? raw - 0x100000000 : raw);
+  return signed > 0 ? signed : 0;              // 빈 묶음(-1)은 셈에서 뺀다
+}
+
+/**
+ * 새 편집 목록. **'그 시각에 정확히' 를 가능하게 하는 바로 그 상자다.**
+ *
+ * 영상은 키프레임에서만 풀어 볼 수 있다. 그래서 요청한 시각 **바로 앞** 키프레임
+ * 까지 남겨 두고, 그 사이 몇 장은 '풀어는 보되 보여 주지는 말라' 고 적는다.
+ * 그러면 다시 압축하지 않고도 요청한 바로 그 시각에서 시작한다.
+ *
+ * ffmpeg 의 `-ss … -c copy` 가 쓰는 방법과 같다. 값까지 맞춰 보았다 — 30초짜리를
+ * 7.3초에서 자르게 하니 영상 elst 에 media_time 3072(10240 눈금 = 0.300초)가
+ * 적혔고, 그것은 곧 `7.3초 − 키프레임 7.0초` 였다.
+ */
+function makeEdts(mediaTime, segmentDuration) {
+  const body = new Uint8Array(20);
+  const view = new DataView(body.buffer);
+  view.setUint32(4, 1);                                  // 묶음 하나
+  view.setUint32(8, Math.max(0, Math.round(segmentDuration)));
+  view.setInt32(12, Math.max(0, Math.round(mediaTime)));
+  view.setUint32(16, 0x00010000);                        // 보통 속도
+  return box('edts', box('elst', body));
+}
+
 function parseTrack(bytes, trak) {
   const mdia = findBox(bytes, trak.dataStart, trak.end, 'mdia');
   if (!mdia) return null;
@@ -206,6 +258,7 @@ function parseTrack(bytes, trak) {
     mdhd,
     tkhd: findBox(bytes, trak.dataStart, trak.end, 'tkhd'),
     handler: hdlr ? readAscii(bytes.subarray(hdlr.dataStart + 8, hdlr.dataStart + 12)) : '',
+    editOffset: editOffsetOf(bytes, trak),
     timescale: timescaleOf(bytes, mdhd),
     boxes: { stts, ctts, stss, stsc, stsz, offsets },
     stts: readStts(bytes, stts),
@@ -292,7 +345,7 @@ function perChunkList(stsc, chunkCount) {
  * (실측: 14초 자막이 4초에서 시작하는 덩이 안에 들어 있었다). 그래서 첫 덩이는
  * **남는 조각 수만큼으로 줄이고, 시작 위치를 그만큼 뒤로 밀어** 준다.
  */
-function trimTrack(track, fromSample, overlap, shift) {
+function trimTrack(track, fromSample, shorten, shift) {
   const chunkCount = track.offsets.length;
   const firsts = chunkFirstSamples(track.stsc, chunkCount);
   const perChunk = perChunkList(track.stsc, chunkCount);
@@ -327,14 +380,12 @@ function trimTrack(track, fromSample, overlap, shift) {
     }
   });
 
-  // 잘린 자리가 조각 한가운데면, 그 조각은 남기되 **앞부분만큼 길이를 줄인다.**
-  // 편집 목록(elst)으로 같은 일을 할 수 있지만 플레이어마다 다르게 읽는다
-  // (ffmpeg 이 우리 elst 를 제 뜻대로 읽지 않는 것을 실측했다). 조각 길이표
-  // (stts)는 어디서나 똑같이 읽히므로 이쪽이 안전하다.
+  // 보통은 조각 길이를 손대지 않는다(편집 목록이 맡는다). 자막만, 첫 조각을
+  // 요청 시각까지 줄여 뒤따르는 자막이 제 시각에 뜨게 한다.
   const stts = trimRuns(track.stts, fromSample);
-  if (overlap > 0 && stts.length) {
+  if (shorten > 0 && stts.length) {
     const first = stts[0];
-    const shortened = { count: 1, delta: Math.max(0, first.delta - overlap) };
+    const shortened = { count: 1, delta: Math.max(0, first.delta - shorten) };
     if (first.count > 1) stts.splice(0, 1, shortened, { count: first.count - 1, delta: first.delta });
     else stts[0] = shortened;
   }
@@ -436,10 +487,12 @@ function rebuild(bytes, node, plans, state) {
       const duration = child.type === 'mvhd'
         ? state.movieTicks
         : child.type === 'mdhd'
-          ? state.plan.mediaDuration
-          : (state.plan.mediaDuration / state.plan.track.timescale) * state.movieTimescale;
+          ? state.plan.mediaDuration        // 실제로 든 매체
+          : state.plan.movieTicks;          // 보여 주는 길이
       writeSlot(copy, slot, duration);
       pieces.push(copy);
+      // 편집 목록은 tkhd 바로 뒤에 온다. 옛것은 뺐으니 새로 끼워 넣는다.
+      if (child.type === 'tkhd' && state.plan) pieces.push(state.plan.edts);
       continue;
     }
     pieces.push(bytes.subarray(child.start, child.end));
@@ -515,23 +568,35 @@ export async function planMp4Cut(file, wantMs, onProgress) {
   // 3) 자를 자리: 영상 트랙에서 '덩이의 첫 조각이면서 키프레임' 인 곳.
   const video = tracks.find((track) => track.handler === VIDEO_HANDLER) ?? tracks[0];
   const videoTimes = sampleTimes(video.stts, video.stsz.count);
-  const wantTicks = (wantMs / 1000) * video.timescale;
-  // 키프레임에서만 자를 수 있다. 아니면 그림이 깨진 채로 시작한다.
-  const syncs = video.stss ?? videoTimes.map((_, index) => index + 1);
-  const cutSample = syncs.find((number) => videoTimes[number - 1] >= wantTicks);
-  if (!cutSample || cutSample === 1) throw new Error('그 지점 뒤로 자를 수 있는 자리가 없습니다.');
-  const cutSeconds = videoTimes[cutSample - 1] / video.timescale;
+  const videoMediaTicks = video.stts.reduce((sum, run) => sum + run.count * run.delta, 0);
+  const wantSeconds = wantMs / 1000;
+  if (wantSeconds * video.timescale + video.editOffset >= videoMediaTicks) {
+    throw new Error('영상 길이보다 뒤를 잘라낼 수는 없습니다.');
+  }
 
-  // 4) 트랙마다 어디서부터 남길지. 잘린 자리를 품고 있는 조각까지 남겨 두고,
-  //    어긋나는 만큼은 편집 목록(elst)으로 정확히 맞춘다.
+  // 풀어 보기는 키프레임에서만 시작할 수 있다. 그래서 요청 시각 **바로 앞**
+  // 키프레임을 고른다. 뒤쪽을 고르면 요청한 그림 자체를 잃는다.
+  const syncs = video.stss ?? videoTimes.map((_, index) => index + 1);
+  const wantTicks = wantSeconds * video.timescale + video.editOffset;
+  let cutSample = 0;
+  for (const number of syncs) {
+    if (videoTimes[number - 1] <= wantTicks) cutSample = number;
+    else break;
+  }
+  if (!cutSample) throw new Error('그 앞에 키프레임이 없어 자를 수 없습니다.');
+  const anchorSeconds = (videoTimes[cutSample - 1] - video.editOffset) / video.timescale;
+
+  // 4) 트랙마다 어디서부터 남길지. 키프레임까지 되감아 두고, 요청 시각과의
+  //    차이는 편집 목록에 적어 **'풀어는 보되 보여 주지는 말라'** 고 시킨다.
   const plans = new Map();
   let keepFrom = Infinity;
   for (const track of tracks) {
-    const ticks = cutSeconds * track.timescale;
     const times = sampleTimes(track.stts, track.stsz.count);
-    let from = track === video ? cutSample - 1 : 0;
+    let from = cutSample - 1;
     if (track !== video) {
-      while (from + 1 < times.length && times[from + 1] <= ticks) from += 1;
+      const anchorTicks = anchorSeconds * track.timescale + track.editOffset;
+      from = 0;
+      while (from + 1 < times.length && times[from + 1] <= anchorTicks) from += 1;
     }
     const firsts = chunkFirstSamples(track.stsc, track.offsets.length);
     let chunk = 0;
@@ -540,7 +605,15 @@ export async function planMp4Cut(file, wantMs, onProgress) {
     let offset = track.offsets[chunk];
     for (let s = firsts[chunk]; s < from; s += 1) offset += sizeOf(s);
 
-    plans.set(track.trak.start, { track, from, overlap: ticks - times[from] });
+    // 실측으로 맞춘 ffmpeg 의 셈: 요청 시각 − 남긴 첫 조각의 시각.
+    const behind = Math.max(0, wantSeconds * track.timescale + track.editOffset - times[from]);
+    plans.set(track.trak.start, {
+      track,
+      from,
+      // 영상·소리는 편집 목록으로 숨기고, 자막은 첫 조각을 줄여서 맞춘다.
+      mediaTime: TEXT_HANDLERS.has(track.handler) ? 0 : behind,
+      shorten: TEXT_HANDLERS.has(track.handler) ? behind : 0,
+    });
     keepFrom = Math.min(keepFrom, offset);
   }
 
@@ -551,12 +624,14 @@ export async function planMp4Cut(file, wantMs, onProgress) {
   const build = (shift) => {
     let movieTicks = 0;
     for (const plan of plans.values()) {
-      plan.trimmed = trimTrack(plan.track, plan.from, plan.overlap, shift);
+      plan.trimmed = trimTrack(plan.track, plan.from, plan.shorten, shift);
+      // mdhd 에는 **실제 매체 길이**(앞에 숨긴 몇 장까지)를, tkhd·mvhd 에는
+      // **보여 주는 길이**를 적는다. ffmpeg 도 그렇게 적는다(실측).
       plan.mediaDuration = plan.trimmed.stts.reduce((sum, run) => sum + run.count * run.delta, 0);
-      movieTicks = Math.max(
-        movieTicks,
-        (plan.mediaDuration / plan.track.timescale) * movieTimescale,
-      );
+      plan.presented = Math.max(0, plan.mediaDuration - plan.mediaTime);
+      plan.movieTicks = (plan.presented / plan.track.timescale) * movieTimescale;
+      plan.edts = makeEdts(plan.mediaTime, plan.movieTicks);
+      movieTicks = Math.max(movieTicks, plan.movieTicks);
     }
     return box('moov', rebuild(bytes, moov, plans, { movieTimescale, movieTicks }));
   };
@@ -585,7 +660,9 @@ export async function planMp4Cut(file, wantMs, onProgress) {
 
   onProgress?.(file.size, file.size);
   return {
-    cutMs: Math.round(cutSeconds * 1000),
+    cutMs: wantMs,                       // 요청한 바로 그 시각에서 시작한다
+    keyframeMs: Math.round(anchorSeconds * 1000),   // 풀어 보기를 시작하는 자리
+    prerollMs: Math.round((wantSeconds - anchorSeconds) * 1000),
     wantMs,
     dropBytes,
     edits,

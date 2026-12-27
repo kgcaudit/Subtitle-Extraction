@@ -100,10 +100,11 @@
   <section id="cutSection" hidden>
     <h2>앞부분 잘라내기</h2>
     <p class="hint">영상 앞쪽을 잘라 버린 새 파일을 만듭니다. <strong>자막과 챕터도 같이 당겨집니다.</strong>
-      원본은 건드리지 않습니다.</p>
+      원본은 건드리지 않습니다. <strong>MP4 는 <code>1:30.5</code> 처럼 초 아래까지 정확히</strong>
+      잘리고, MKV·WebM 은 키프레임까지만 됩니다.</p>
     <div class="cutrow" id="cutRow">
       <label for="cutAt">여기까지 버리기</label>
-      <input id="cutAt" type="text" inputmode="text" autocomplete="off" placeholder="1:30">
+      <input id="cutAt" type="text" inputmode="text" autocomplete="off" placeholder="1:30.5">
       <button id="cut" type="button">잘라내기</button>
     </div>
     <!-- MKV 가 아니면 감추지 말고 까닭을 말한다. 말없이 사라지면 고장으로 보인다. -->

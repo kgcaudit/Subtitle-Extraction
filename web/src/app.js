@@ -870,7 +870,10 @@ async function cutFront() {
     say(`${formatTime(wantMs)} 까지 잘라낼 자리를 찾는 중…`);
     const plan = await cutter.plan(state.file, wantMs,
                                    (done, total) => showProgress(total ? done / total : null));
-    const where = `${formatTime(plan.cutMs)} 지점(키프레임)에서 자릅니다`;
+    // MP4 는 요청한 바로 그 시각에서 잘린다(편집 목록). MKV 는 키프레임까지만.
+    const where = plan.prerollMs === undefined
+      ? `${formatTime(plan.cutMs)} 지점(키프레임)에서 자릅니다`
+      : `정확히 ${formatTime(plan.cutMs)} 에서 자릅니다`;
 
     if (handle) {
       writable = await handle.createWritable();

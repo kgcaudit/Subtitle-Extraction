@@ -37,12 +37,19 @@ function topLevel(bytes) {
   return out;
 }
 
-test('키프레임에서만 자른다', async () => {
-  // 7초를 달라 해도 키프레임이 아니면 그 뒤 키프레임까지 민다.
-  const { plan } = await cut('clips.mp4', 7000);
-  assert.ok(plan.cutMs >= 7000, `요청보다 앞에서 잘렸습니다: ${plan.cutMs}`);
-  assert.ok(plan.cutMs < 9000, `너무 멀리 밀렸습니다: ${plan.cutMs}`);
-  assert.equal(plan.wantMs, 7000);
+test('요청한 바로 그 시각에서 잘린다 — 초 아래까지', async () => {
+  // 키프레임이 아닌 자리도 그대로 맞춘다. 앞 키프레임까지 되감아 두고,
+  // 그 사이 몇 장은 '풀어는 보되 보여 주지 말라' 고 편집 목록에 적는다.
+  for (const ms of [7000, 7300, 500, 12345, 20750]) {
+    const { plan } = await cut('clips.mp4', ms);
+    assert.equal(plan.cutMs, ms, `${ms}ms 를 달라 했는데 ${plan.cutMs}ms 에서 잘렸습니다`);
+    assert.ok(plan.keyframeMs <= ms, '키프레임이 요청 시각보다 뒤입니다');
+    assert.equal(plan.prerollMs, ms - plan.keyframeMs);
+  }
+});
+
+test('영상 길이를 넘는 요청은 거절한다', async () => {
+  await assert.rejects(() => planMp4Cut(load('clips.mp4'), 60000), /영상 길이보다 뒤/);
 });
 
 test('덜어 낸 만큼만 작아진다', async () => {
@@ -165,7 +172,7 @@ test('쪼개진 MP4 는 자를 수 없다고 말한다', async () => {
 });
 
 test('자를 자리가 없으면 거절한다', async () => {
-  await assert.rejects(() => planMp4Cut(load('clips.mp4'), 999000), /자를 수 있는 자리가 없습니다/);
+  await assert.rejects(() => planMp4Cut(load('clips.mp4'), 999000), /영상 길이보다 뒤/);
   await assert.rejects(() => planMp4Cut(load('clips.mp4'), 0), /잘라낼 길이/);
 });
 

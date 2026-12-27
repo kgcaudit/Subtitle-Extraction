@@ -146,3 +146,58 @@ test('moov 가 앞에 오는 파일(faststart)도 똑같이 된다', { skip }, a
     assert.equal(said, '', `faststart 파일에서 ffmpeg 이 투덜댔다:\n${said}`);
   });
 });
+
+test('키프레임이 아닌 자리에서도 그 시각의 그림이 나온다', { skip }, async () => {
+  // 이것이 '초 아래까지 정확하다' 의 증거다. 12.345초는 키프레임이 아니다
+  // (키프레임은 1초 간격). 앞 키프레임 12.0초까지 되감아 두고 0.345초를 숨긴다.
+  await withWork(async (work) => {
+    const { out, plan } = await cutTo(work, 12345);
+    assert.equal(plan.cutMs, 12345);
+    assert.equal(plan.keyframeMs, 12000, '앞 키프레임을 잘못 골랐습니다');
+
+    const shot = (args, name) => {
+      execFileSync('ffmpeg', ['-v', 'error', '-y', ...args, '-frames:v', '1', join(work, name)]);
+      return createHash('sha256').update(readFileSync(join(work, name))).digest('hex');
+    };
+    const ours = shot(['-i', out], 'a.png');
+    const wanted = shot(['-ss', '12.345', '-i', fixture('clips.mp4')], 'b.png');
+    const keyframe = shot(['-ss', '12.0', '-i', fixture('clips.mp4')], 'c.png');
+
+    assert.equal(ours, wanted, '요청한 시각의 그림이 아닙니다');
+    assert.notEqual(ours, keyframe, '키프레임 그림이 나왔습니다 — 숨기기가 안 먹었습니다');
+  });
+});
+
+test('ffmpeg 이 같은 자리를 자른 것과 길이가 같다', { skip }, async () => {
+  // ffmpeg 의 `-ss … -c copy` 도 편집 목록으로 같은 일을 한다. 소수점까지 맞으면
+  // 우리가 같은 규칙을 쓰고 있다는 뜻이다.
+  await withWork(async (work) => {
+    const { out } = await cutTo(work, 12345);
+    const theirs = join(work, 'ff.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', '12.345', '-i', fixture('clips.mp4'),
+                            '-c', 'copy', '-map', '0:v', '-map', '0:a', theirs]);
+    const ms = (path) => Number(probe(['-show_entries', 'format=duration', path]).format.duration);
+    assert.ok(Math.abs(ms(out) - ms(theirs)) < 0.002,
+              `길이가 다릅니다: 우리 ${ms(out)} vs ffmpeg ${ms(theirs)}`);
+  });
+});
+
+test('자막은 편집 목록을 무시하는 읽개에서도 맞는다', { skip }, async () => {
+  // 자막은 조각이 드문드문해서 편집 목록을 걸면 ffmpeg 이 조각 경계로 올려
+  // 버린다(실측: 2.655초 어긋남). 그래서 조각 길이로 맞춘다 — 양쪽 다 맞아야 한다.
+  await withWork(async (work) => {
+    const { out } = await cutTo(work, 12345);
+    const times = (extra) => probe([...extra, '-select_streams', 's',
+                                    '-show_entries', 'packet=pts_time', out])
+      .packets.map((packet) => Number(packet.pts_time));
+    const honoured = times([]);
+    const ignored = times(['-ignore_editlist', '1']);
+    // 편집 목록을 보면 끝이 길이에 걸려 잘릴 수 있다(맞는 동작). 시각 자체는
+    // 하나도 달라지면 안 된다.
+    assert.deepEqual(honoured, ignored.slice(0, honoured.length),
+                     '편집 목록을 보느냐에 따라 자막 시각이 달라집니다');
+    // 원본 15초 자막은 15 − 12.345 = 2.655 초에 떠야 한다.
+    assert.ok(honoured.some((time) => Math.abs(time - 2.655) < 0.01),
+              `자막이 2.655초에 없습니다: ${honoured}`);
+  });
+});
