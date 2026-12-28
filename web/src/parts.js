@@ -219,12 +219,25 @@ export function renderTracks(tracks, host, actionFor) {
 }
 
 /** 챕터 목록을 그린다. 시각을 앞에 세워 '어디부터' 가 먼저 읽히게 한다. */
-export function renderChapters(chapters, host) {
+export function renderChapters(chapters, picked, host, onChange) {
   host.replaceChildren();
   chapters.forEach((chapter, index) => {
     const title = chapter.title || `${index + 1}번째 장`;
     const badges = chapter.hidden ? [{ text: '숨김', tone: '' }] : [];
-    host.append(rowNode('chapters', title, badges, humanTime(chapter.startMs)));
+    const row = rowNode('chapters', title, badges, humanTime(chapter.startMs));
+    const pick = document.createElement('input');
+    pick.type = 'checkbox';
+    pick.checked = picked.has(index);
+    pick.addEventListener('change', () => {
+      if (pick.checked) picked.add(index); else picked.delete(index);
+      onChange();
+    });
+    // 줄 어디를 눌러도 체크되게 이름표로 감싼다.
+    const label = document.createElement('label');
+    label.className = 'row-pick';
+    label.append(pick, ...row.childNodes);
+    row.append(label);
+    host.append(row);
   });
 }
 

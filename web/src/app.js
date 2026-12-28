@@ -17,8 +17,6 @@ import { OcrPool, pickLanguage } from './ocr.js';
 import { tidy } from './postprocess.js';
 import { render, formatTimestamp } from './srt.js';
 import { makeZip } from './zip.js';
-import { planTrim, voidEdits, writeTrimmed } from './mkvTrim.js';
-import { solidBlob } from './mkvEdit.js';
 import { formatTime } from './mkvCut.js';
 import { fixedBlob, planFixes, writeFixed } from './fix.js';
 import { FixPanel } from './fixPanel.js';
@@ -26,7 +24,7 @@ import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from '.
 // parts.js 에도 trackBadges 가 있다(종류 타일용). 이름이 겹치니 통째로 들여온다.
 import * as parts from './parts.js';
 import { attachmentBlob, readStructure } from './structure.js';
-import { chaptersAsFfmetadata, chaptersAsText } from './chapters.js';
+import { chaptersAsFfmetadata, chaptersAsText, pickChapters } from './chapters.js';
 import { audioBlob, audioSupport, planAudio, writeAudio } from './audio.js';
 import {
   canPickFolder, loadFolder, rememberFolder, forgetFolder,
@@ -73,7 +71,6 @@ const ui = {
   saveDirName: document.getElementById('saveDirName'),
   pickDir: document.getElementById('pickDir'),
   clearDir: document.getElementById('clearDir'),
-  trim: document.getElementById('trim'),
   fixSection: document.getElementById('fixSection'),
   cutAt: document.getElementById('cutAt'),
   cutEnd: document.getElementById('cutEnd'),
@@ -83,8 +80,6 @@ const ui = {
   fixTitleField: document.getElementById('fixTitleField'),
   fixTracks: document.getElementById('fixTracks'),
   fixMkvOnly: document.getElementById('fixMkvOnly'),
-  fixChapterFold: document.getElementById('fixChapterFold'),
-  fixChapterSummary: document.getElementById('fixChapterSummary'),
   chapterLocked: document.getElementById('chapterLocked'),
   chapterEdit: document.getElementById('chapterEdit'),
   fixChapters: document.getElementById('fixChapters'),
@@ -94,6 +89,27 @@ const ui = {
   fixCount: document.getElementById('fixCount'),
   fixReset: document.getElementById('fixReset'),
   fixSave: document.getElementById('fixSave'),
+  lead: document.getElementById('lead'),
+  modes: document.getElementById('modes'),
+  modeExtract: document.getElementById('modeExtract'),
+  modeEdit: document.getElementById('modeEdit'),
+  editCount: document.getElementById('editCount'),
+  extractPanel: document.getElementById('extractPanel'),
+  editPanel: document.getElementById('editPanel'),
+  nothingToExtract: document.getElementById('nothingToExtract'),
+  partSummary: document.getElementById('partSummary'),
+  audioSection: document.getElementById('audioSection'),
+  audioList: document.getElementById('audioList'),
+  chapterSection: document.getElementById('chapterSection'),
+  chapterCount: document.getElementById('chapterCount'),
+  chapterAll: document.getElementById('chapterAll'),
+  chapterNone: document.getElementById('chapterNone'),
+  attachSection: document.getElementById('attachSection'),
+  ocrSettings: document.getElementById('ocrSettings'),
+  fixChapterPart: document.getElementById('fixChapterPart'),
+  fixChapterCount: document.getElementById('fixChapterCount'),
+  fixChapterAll: document.getElementById('fixChapterAll'),
+  fixChapterNone: document.getElementById('fixChapterNone'),
   fileCover: document.getElementById('fileCover'),
   build: document.getElementById('build'),
   topMark: document.getElementById('topMark'),
@@ -103,12 +119,9 @@ const ui = {
   fileParts: document.getElementById('fileParts'),
   fileMade: document.getElementById('fileMade'),
   partList: document.getElementById('partList'),
-  chapterFold: document.getElementById('chapterFold'),
-  chapterSummary: document.getElementById('chapterSummary'),
   chapterList: document.getElementById('chapterList'),
   chapterText: document.getElementById('chapterText'),
   chapterMeta: document.getElementById('chapterMeta'),
-  attachFold: document.getElementById('attachFold'),
   attachSummary: document.getElementById('attachSummary'),
   attachList: document.getElementById('attachList'),
   tagFold: document.getElementById('tagFold'),
@@ -152,9 +165,12 @@ const state = {
   // 오래 걸리는 일(자막 빼기·앞부분 자르기)을 멈추라는 표시.
   stopWork: false,
   languageNotice: null,
-  // 「고치기」 에 적어 둔 것. 저장을 눌러야 실제로 쓴다.
+  // 「편집」 에 적어 둔 것. 저장을 눌러야 실제로 쓴다.
   fix: { summary: [], error: null, changes: null },
-  fixing: false,
+  // 추출('extract') 과 편집('edit') 가운데 지금 보이는 쪽.
+  mode: 'extract',
+  // 추출할 챕터(몇째 장인지). 처음에는 다 고른다.
+  chapterPicks: new Set(),
   saving: false,
 };
 
@@ -251,7 +267,7 @@ function fileSize(bytes) {
  */
 async function showInside(file) {
   state.structure = null;
-  ui.insideSection.hidden = true;
+  for (const part of [ui.insideSection, ui.audioSection, ui.chapterSection, ui.attachSection]) part.hidden = true;
   if (!file) return;
 
   let structure;
@@ -263,7 +279,9 @@ async function showInside(file) {
   }
   state.structure = structure;
 
-  ui.fileTitle.textContent = structure.title || file.name;
+  // 파일 이름은 바로 위 칸에 있다. 제목이 없다고 같은 이름을 두 번 적지 않는다.
+  ui.fileTitle.textContent = structure.title || '';
+  ui.fileTitle.parentElement.hidden = !structure.title;
   ui.fileFacts.textContent = parts.fileSummary(structure);
   ui.fileParts.textContent = parts.partsSummary(structure);
 
@@ -271,10 +289,15 @@ async function showInside(file) {
   ui.fileMade.hidden = !made;
   if (made) ui.fileMade.textContent = `만든 프로그램: ${made}`;
 
+  // 여기는 읽기만 하는 자리다. 받는 일은 추출에, 빼는 일은 편집에 있다.
+  ui.partSummary.textContent = `자세히 — 트랙 ${structure.tracks.length}개`;
+  parts.renderTracks(structure.tracks, ui.partList);
+
   // 소리 트랙에는 '받기' 단추를 단다. 못 꺼내는 코덱이면 **왜 못 하는지** 를
   // 단추 자리에 적어 둔다 — 눌러 보고 실패를 알려 주는 것보다 낫다.
-  parts.renderTracks(structure.tracks, ui.partList, (track) => {
-    if (track.kind !== 'audio') return null;
+  const sounds = structure.tracks.filter((track) => track.kind === 'audio');
+  ui.audioSection.hidden = sounds.length === 0;
+  parts.renderTracks(sounds, ui.audioList, (track) => {
     const support = audioSupport(track);
     if (!support.ok) {
       const note = document.createElement('span');
@@ -290,13 +313,10 @@ async function showInside(file) {
     return button;
   });
 
-  ui.chapterFold.hidden = structure.chapters.length === 0;
-  if (structure.chapters.length) {
-    ui.chapterSummary.textContent = `챕터 ${structure.chapters.length}개`;
-    parts.renderChapters(structure.chapters, ui.chapterList);
-  }
+  ui.chapterSection.hidden = structure.chapters.length === 0;
+  setAllChapters(true);
 
-  ui.attachFold.hidden = structure.attachments.length === 0;
+  ui.attachSection.hidden = structure.attachments.length === 0;
   if (structure.attachments.length) {
     ui.attachSummary.textContent = `첨부 ${structure.attachments.length}개`;
     parts.renderAttachments(structure.attachments, ui.attachList, (entry) => {
@@ -385,12 +405,32 @@ function baseName(name) {
   return (name || 'video').replace(/\.[^.]+$/, '');
 }
 
+/** 추출할 챕터를 한꺼번에 고르거나 푼다. */
+function setAllChapters(on) {
+  const chapters = state.structure?.chapters ?? [];
+  state.chapterPicks = new Set(on ? chapters.keys() : []);
+  parts.renderChapters(chapters, state.chapterPicks, ui.chapterList, updateChapterCount);
+  updateChapterCount();
+}
+
+function updateChapterCount() {
+  const total = state.structure?.chapters.length ?? 0;
+  const count = state.chapterPicks.size;
+  ui.chapterCount.textContent = `${total}개 중 ${count}개 선택`;
+  ui.chapterAll.disabled = count === total;
+  ui.chapterNone.disabled = count === 0;
+  ui.chapterText.disabled = count === 0;
+  ui.chapterMeta.disabled = count === 0;
+}
+
 function downloadChapters(kind) {
-  const structure = state.structure;
-  if (!structure?.chapters.length) return;
+  const { structure } = state;
+  if (!structure) return;
+  const chosen = pickChapters(structure.chapters, state.chapterPicks);
+  if (!chosen.length) return;
   const text = kind === 'meta'
-    ? chaptersAsFfmetadata(structure.chapters, structure.durationMs)
-    : chaptersAsText(structure.chapters);
+    ? chaptersAsFfmetadata(chosen, structure.durationMs)
+    : chaptersAsText(chosen);
   const suffix = kind === 'meta' ? '.chapters.ffmetadata.txt' : '.chapters.txt';
   saveBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), baseName(structure.name) + suffix);
 }
@@ -403,6 +443,7 @@ function downloadChapters(kind) {
  * DVD 자막은 .idx 와 .sub 두 파일이 짝이므로 둘 다 적는다.
  */
 function showOpenedFile(file, indexName = null) {
+  ui.lead.hidden = true;                    // 소개말은 처음 온 사람에게만 쓸모가 있다
   if (!file) {
     ui.dropEmpty.hidden = false;
     ui.dropOpen.hidden = true;
@@ -496,17 +537,6 @@ function selectableTracks() {
   return state.tracks.filter(isSupported);
 }
 
-/**
- * '영상에서 빼기' 를 보여 줄 수 있는 파일인가. MKV/WebM 만 다룬다.
- *
- * 브라우저는 가리지 않는다. 저장할 곳을 고를 수 있으면(크롬·엣지) 그 파일로
- * 흘려 쓰고, 아니면(아이폰·사파리) 평소처럼 내려받는다 — 결과는 원본 조각을
- * 참조만 하는 Blob 이라 메모리에 들고 있지 않는다.
- */
-function canTrim() {
-  return state.container === 'mkv';
-}
-
 /** 저장할 곳을 직접 고를 수 있는 브라우저인가. */
 function canPickSaveFile() {
   return typeof globalThis.showSaveFilePicker === 'function';
@@ -514,12 +544,8 @@ function canPickSaveFile() {
 
 function updateTrackCount() {
   const total = selectableTracks().length;
-  if (ui.trim) {
-    ui.trim.hidden = !canTrim() || !total;
-    ui.trim.disabled = state.busy || state.selected.size === 0;
-  }
   ui.trackCount.textContent = total
-    ? `${total}개 중 ${state.selected.size}개 선택`
+    ? `자막 ${total}개 중 ${state.selected.size}개`
     : '';
   ui.selectAll.disabled = state.busy || state.selected.size === total;
   ui.selectNone.disabled = state.busy || state.selected.size === 0;
@@ -536,19 +562,20 @@ function updateTrackCount() {
 function renderFixBar() {
   const { summary, error } = state.fix;
   const pending = Boolean(error) || summary.length > 0;
-  ui.fixCount.textContent = error ? error.message : summary.join(' · ') || '아직 고친 것이 없습니다';
+  ui.fixCount.textContent = error ? error.message : summary.join(' · ') || '아직 바꾼 것이 없습니다';
   ui.fixCount.classList.toggle('error', Boolean(error));
   // 저장하는 동안에는 같은 단추가 '멈추기' 다.
   ui.fixSave.disabled = state.busy ? !state.saving : !pending;
   ui.fixReset.hidden = !pending || state.busy;
+  // 추출 쪽에 가 있어도 편집에 적어 둔 것이 있음을 알 수 있어야 한다.
+  ui.editCount.hidden = summary.length === 0;
+  ui.editCount.textContent = String(summary.length);
+  ui.editCount.setAttribute('aria-label', `바꾼 것 ${summary.length}가지`);
 }
 
 const fixPanel = new FixPanel(ui, (result) => {
   state.fix = { summary: result.summary, error: result.error ?? null, changes: result.changes };
-  // 고치기 시작하면 그 막대가 '지금 할 일' 이다.
-  state.fixing = Boolean(result.error) || result.summary.length > 0;
   renderFixBar();
-  dockBars();
 });
 
 function trackLanguage(track) {
@@ -661,7 +688,6 @@ function addResult(fileName, cues) {
   item.append(head, preview);
   ui.results.append(item);
   ui.resultSection.hidden = false;
-  state.fixing = false;                     // 결과가 나왔으니 '받기' 가 지금 할 일이다
   dockBars();
   updateResultCount();
 }
@@ -795,13 +821,50 @@ function saveBlob(blob, fileName) {
  * 둘 다 붙이면 서로 포개진다.
  */
 function dockBars() {
-  const fixing = state.fixing && !ui.fixSection.hidden;
-  const showingResults = !fixing && !ui.resultSection.hidden;
-  ui.fixSection.querySelector('.actionbar').classList.toggle('docked', fixing);
-  const trackBar = ui.trackSection.querySelector('.actionbar');
-  const resultBar = ui.resultSection.querySelector('.actionbar');
-  trackBar?.classList.toggle('docked', !fixing && !showingResults && !ui.trackSection.hidden);
-  resultBar?.classList.toggle('docked', showingResults);
+  const extracting = state.mode === 'extract';
+  const showingResults = !ui.resultSection.hidden;
+  const dock = (section, on) => section.querySelector('.actionbar').classList.toggle('docked', on && !section.hidden);
+  dock(ui.trackSection, extracting && !showingResults);
+  dock(ui.resultSection, extracting);
+  dock(ui.fixSection, !extracting);
+}
+
+/** 추출과 편집을 오간다. 한쪽만 보인다. */
+function setMode(mode) {
+  state.mode = mode;
+  const edit = mode === 'edit';
+  for (const [button, panel, on] of [
+    [ui.modeExtract, ui.extractPanel, !edit], [ui.modeEdit, ui.editPanel, edit],
+  ]) {
+    button.setAttribute('aria-selected', String(on));
+    button.tabIndex = on ? 0 : -1;
+    panel.hidden = !on;
+  }
+  dockBars();
+  // 긴 목록 한가운데서 옮겨 왔으면 새 화면의 처음부터 보여 준다.
+  const top = ui.modes.offsetTop;
+  if (window.scrollY > top) window.scrollTo(0, top);
+}
+
+/**
+ * 파일을 연 뒤 두 자리를 준비한다.
+ *
+ * 자막만 든 파일(.sup)은 편집할 것이 없으므로 탭을 아예 안 보인다. 거꾸로 꺼낼
+ * 것이 하나도 없는 영상이면 편집부터 연다.
+ */
+function openModes() {
+  const canEdit = !ui.fixSection.hidden;
+  const canExtract = [ui.trackSection, ui.audioSection, ui.chapterSection, ui.attachSection]
+    .some((section) => !section.hidden);
+  ui.modes.hidden = !canEdit;
+  ui.nothingToExtract.hidden = canExtract;
+  setMode(canEdit && !canExtract ? 'edit' : 'extract');
+}
+
+function closeModes() {
+  ui.modes.hidden = true;
+  ui.extractPanel.hidden = true;
+  ui.editPanel.hidden = true;
 }
 
 function clearResults() {
@@ -831,6 +894,7 @@ async function openFiles(files) {
     if (!source.ready) {
       // 아직 짝이 덜 왔다. 들고 있으면서 무엇을 더 고르면 되는지 알려 준다.
       clearResults();
+      closeModes();
       ui.trackSection.hidden = true;
       if (source.message) sayWaiting(source.message);
       return;
@@ -874,6 +938,7 @@ async function openFile(file, indexText = null, indexName = null) {
   ui.trackSection.hidden = true;
   ui.insideSection.hidden = true;
   fixPanel.open(null);
+  closeModes();
   setBusy(true);
   say(`${file.name} — 자막 트랙을 찾는 중…`);
 
@@ -892,6 +957,8 @@ async function openFile(file, indexText = null, indexName = null) {
       selectable.length <= AUTO_SELECT_LIMIT ? selectable.map((t) => t.subtitleIndex) : [],
     );
     renderTracks();
+    ui.ocrSettings.hidden = !selectable.some(isBitmap);
+    openModes();
     say(
       state.tracks.length
         ? `자막 트랙 ${state.tracks.length}개를 찾았습니다.`
@@ -985,82 +1052,7 @@ async function extractSelected() {
 }
 
 /**
- * 고른 자막을 영상에서 빼서 새 파일로 저장한다.
- *
- * 덩어리를 다시 엮지 않고, 빼는 바이트만 같은 길이의 Void 로 덮는다(mkvTrim.js).
- * 그래서 다시 계산할 것이 없고, 결과는 원본과 **크기가 같다** — 자막은 영화
- * 한 편에서 수십 메가바이트 안쪽이라 어차피 줄어들 것도 없다.
- */
-async function trimSelected() {
-  if (!state.file || state.busy || !canTrim()) return;
-
-  const chosen = state.tracks.filter(
-    (track) => state.selected.has(track.subtitleIndex) && track.trackNumber,
-  );
-  if (!chosen.length) return;
-
-  const dot = state.file.name.lastIndexOf('.');
-  const outputName = `${state.file.name.slice(0, dot)}.subs-removed${state.file.name.slice(dot)}`;
-
-  // 저장 위치를 먼저 묻는다. 큰 파일을 새로 쓰는 일이라 사용자가 자리를 정하고
-  // 시작하는 게 맞고, 이 창 자체가 '정말 할 것인가' 를 겸한다. 아이폰처럼 이
-  // 창이 없는 곳에서는 다 만든 뒤 평소처럼 내려받는다.
-  const handle = await askWhereToSave(outputName);
-  if (handle === false) return;              // 사용자가 창을 닫았다
-
-  setBusy(true);
-  state.stopWork = false;
-  ui.trim.disabled = false;
-  ui.trim.textContent = '멈추기';
-  let writable = null;
-
-  try {
-    say(`자막 ${chosen.length}개를 뺄 자리를 찾는 중…`);
-    showWork('자리 찾는 중…');
-    const plan = await planTrim(
-      state.file,
-      chosen.map((track) => track.trackNumber),
-      (done, total) => showProgress(total ? done / total : null),
-    );
-
-    const names = chosen.map((track) => languageName(track.language)).join(', ');
-
-    if (handle) {
-      writable = await handle.createWritable();
-      say(`영상을 새로 쓰는 중… (${plan.patches.length}군데를 비웁니다)`);
-      showWork('쓰는 중…');
-      await writeTrimmed(state.file, plan, writable, {
-        onProgress: (done, total) => showProgress(total ? done / total : null),
-        shouldStop: () => state.stopWork,
-      });
-      await writable.close();
-      writable = null;
-      say(`'${handle.name}' 에 저장했습니다 — ${names} 자막을 뺐습니다.`);
-      sayInBar(`'${handle.name}' 저장함`);
-    } else {
-      // 고칠 곳이 적으면 원본 조각을 참조만 하고, 자막을 여럿 빼 수만 군데가 되면
-      // 덩이째 고쳐 엮는다(mkvEdit.js). 조각이 너무 많은 Blob 은 읽히지 않는다.
-      saveBlob(await solidBlob(state.file, voidEdits(plan), undefined, {
-        onProgress: (done, total) => showProgress(total ? done / total : null),
-        shouldStop: () => state.stopWork,
-      }), outputName);
-      say(`'${outputName}' 내려받기를 시작했습니다 — ${names} 자막을 뺐습니다.`);
-      sayInBar('내려받기 시작함');
-    }
-  } catch (error) {
-    // 멈췄거나 실패했으면 쓰다 만 파일을 남기지 않는다.
-    await writable?.abort?.().catch(() => {});
-    if (error?.name === 'AbortError') say('멈췄습니다. 만들던 파일은 지웠습니다.');
-    else say(`자막을 빼지 못했습니다: ${error.message}`, true);
-  } finally {
-    showProgress(null);
-    ui.trim.textContent = '빼기';
-    setBusy(false);
-  }
-}
-
-/**
- * 「고치기」 에 적어 둔 것을 한 번에 저장한다.
+ * 「편집」 에 적어 둔 것을 한 번에 저장한다.
  *
  * 다시 엮거나 압축하지 않는다. 여러 고침을 겹쳐 두었다가 쓰는 일은 한 번만 한다
  * (fix.js).
@@ -1119,11 +1111,11 @@ async function saveFixes() {
   } catch (failure) {
     await writable?.abort?.().catch(() => {});
     if (failure?.name === 'AbortError') say('멈췄습니다. 만들던 파일은 지웠습니다.');
-    else say(`고치지 못했습니다: ${failure.message}`, true);
+    else say(`편집하지 못했습니다: ${failure.message}`, true);
   } finally {
     showProgress(null);
     state.saving = false;
-    ui.fixSave.textContent = '고친 영상 저장';
+    ui.fixSave.textContent = '편집한 영상 저장';
     setBusy(false);
   }
 }
@@ -1253,10 +1245,18 @@ ui.chapterMeta.addEventListener('click', () => downloadChapters('meta'));
 // 상단 띠의 표식. 식구의 그림첩에 있는 글리프를 그대로 쓴다.
 ui.topMark.append(parts.tile('video').firstChild);
 
-ui.trim.addEventListener('click', () => {
-  // 돌아가는 중에는 같은 단추가 '멈추기' 가 된다.
-  if (state.busy) state.stopWork = true;
-  else trimSelected();
+ui.chapterAll.addEventListener('click', () => setAllChapters(true));
+ui.chapterNone.addEventListener('click', () => setAllChapters(false));
+
+for (const [button, mode] of [[ui.modeExtract, 'extract'], [ui.modeEdit, 'edit']]) {
+  button.addEventListener('click', () => setMode(mode));
+}
+// 탭 묶음의 약속: 좌우 화살표로 옮겨 다닌다.
+ui.modes.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  setMode(state.mode === 'edit' ? 'extract' : 'edit');
+  (state.mode === 'edit' ? ui.modeEdit : ui.modeExtract).focus();
 });
 
 ui.fixSave.addEventListener('click', () => {

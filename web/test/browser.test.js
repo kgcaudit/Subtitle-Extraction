@@ -68,7 +68,7 @@ async function withPage(run, { prepare } = {}) {
  * 파일을 넣고 추출을 끝까지 돌린 뒤, 만들어진 SRT 를 이름과 함께 돌려준다.
  * DVD 자막(.idx/.sub)처럼 두 파일이 짝인 경우를 위해 이름 여럿도 받는다.
  */
-async function extractInBrowser(page, videoName, trackCount) {
+async function extractInBrowser(page, videoName, trackCount, prepare = async () => {}) {
   const names = Array.isArray(videoName) ? videoName : [videoName];
   await page.setInputFiles('#file', names.map(fixture));
   await page.waitForFunction(
@@ -76,6 +76,7 @@ async function extractInBrowser(page, videoName, trackCount) {
     trackCount,
     { timeout: 30000 },
   );
+  await prepare();
   await page.click('#extract');
   await page.waitForFunction(
     (count) => document.querySelectorAll('#results .result').length === count,
@@ -157,10 +158,10 @@ test('실제 자막에 가까운 .sup 도 끝까지 처리된다', { timeout: 30
 
   await withPage(async (page, pageErrors) => {
     // 파이썬 정답지가 '한국어+영어' 로 만들어졌으므로 같은 설정으로 맞춘다.
-    await page.click('.settings > summary');
-    await page.selectOption('#ocrLang', 'kor+eng');
-
-    const produced = await extractInBrowser(page, 'rich.sup', 1);
+    const produced = await extractInBrowser(page, 'rich.sup', 1, async () => {
+      await page.click('.settings > summary');
+      await page.selectOption('#ocrLang', 'kor+eng');
+    });
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
     assert.equal(produced.length, 1);
 
@@ -182,10 +183,11 @@ test('인식 언어를 바꿔도 끝까지 처리된다', { timeout: 300000 }, a
   if (!existsSync(fixture('rich.sup'))) return t.skip('한글 글꼴이 없어 만들지 못한 자료입니다');
 
   await withPage(async (page, pageErrors) => {
-    await page.click('.settings > summary'); // 설정은 접혀 있다. 사용자처럼 펼친다.
-    await page.selectOption('#ocrLang', 'kor');
-    await page.selectOption('#ocrFit', 'off');
-    const produced = await extractInBrowser(page, 'rich.sup', 1);
+    const produced = await extractInBrowser(page, 'rich.sup', 1, async () => {
+      await page.click('.settings > summary'); // 설정은 접혀 있다. 사용자처럼 펼친다.
+      await page.selectOption('#ocrLang', 'kor');
+      await page.selectOption('#ocrFit', 'off');
+    });
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
     assert.ok(produced[0].text.includes('-->'), 'SRT 가 만들어지지 않았습니다');
   });
@@ -338,12 +340,12 @@ test('자막이 많으면 스스로 고르지 않고, 전체 선택·언어별 �
 
     // 많으면 스스로 다 골라 두지 않는다 — 두 개만 받고 싶은 사람이 훨씬 많다.
     assert.equal(await checked(), 0, '자막이 많은데도 스스로 골라 두었습니다');
-    assert.equal(await page.textContent('#trackCount'), '8개 중 0개 선택');
+    assert.equal(await page.textContent('#trackCount'), '자막 8개 중 0개');
     assert.ok(await page.isDisabled('#selectNone'), '고른 게 없으면 전체 해제는 눌리지 않아야 합니다');
 
     await page.click('#selectAll');
     assert.equal(await checked(), 8);
-    assert.equal(await page.textContent('#trackCount'), '8개 중 8개 선택');
+    assert.equal(await page.textContent('#trackCount'), '자막 8개 중 8개');
 
     await page.click('#selectNone');
     assert.equal(await checked(), 0);
@@ -785,19 +787,17 @@ test('고른 자막을 영상에서 빼고, 나머지는 그대로 남는다', {
       { timeout: 30000 },
     );
 
-    // MKV 이고 저장 위치를 고를 수 있으므로 단추가 보여야 한다.
-    assert.ok(await page.isVisible('#trim'), 'MKV 인데 빼기 단추가 없습니다');
-    assert.ok(await page.isDisabled('#trim'), '고른 게 없으면 눌리지 않아야 합니다');
-
-    await page.click('#langChips button[data-lang="JPN"]');
-    assert.ok(!(await page.isDisabled('#trim')));
-    await page.click('#trim');
+    // 빼는 일은 추출이 아니라 편집에서 한다.
+    await page.click('#modeEdit');
+    assert.ok(await page.isDisabled('#fixSave'), '바꾼 게 없으면 눌리지 않아야 합니다');
+    await page.uncheck('#fixTracks .fix-head:has-text("일본어") input');
+    await page.click('#fixSave');
     await page.waitForFunction(
       () => document.getElementById('status').textContent.includes('저장했습니다'),
       { timeout: 120000 },
     );
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
-    assert.match(await page.evaluate(() => window.__savedAs), /\.subs-removed\.mkv$/);
+    assert.match(await page.evaluate(() => window.__savedAs), /\.edited\.mkv$/);
 
     // 브라우저가 실제로 쓴 파일을 다시 읽어 본다.
     const checked = await page.evaluate(async () => {
@@ -813,17 +813,30 @@ test('고른 자막을 영상에서 빼고, 나머지는 그대로 남는다', {
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
 
-test('MKV 가 아니면 빼기 단추를 보여 주지 않는다', { timeout: 300000 }, async (t) => {
+test('추출과 편집은 한 번에 한쪽만 보인다', { timeout: 300000 }, async (t) => {
   if (!(await loadPlaywright())) return t.skip(skipReason);
 
-  // MP4 는 구조가 전혀 달라 이 방식이 통하지 않는다. 못 하는 일을 단추로 내놓지 않는다.
   await withPage(async (page) => {
+    assert.ok(await page.isHidden('#modes'), '파일을 열기 전에는 고를 일이 없다');
     await page.setInputFiles('#file', fixture('sample.mp4'));
     await page.waitForFunction(
       () => document.querySelectorAll('#tracks .track').length === 2,
       { timeout: 30000 },
     );
-    assert.ok(await page.isHidden('#trim'));
+    assert.ok(await page.isVisible('#extract'));
+    assert.ok(await page.isHidden('#fixSave'));
+
+    await page.click('#modeEdit');
+    assert.ok(await page.isHidden('#extract'));
+    assert.ok(await page.isVisible('#fixSave'));
+
+    // 편집에 적어 둔 것은 추출로 가도 남고, 탭이 몇 가지인지 말해 준다.
+    await page.uncheck('#fixTracks .fix-head input >> nth=1');
+    await page.keyboard.press('Escape');
+    await page.focus('#modeEdit');
+    await page.keyboard.press('ArrowLeft');
+    assert.ok(await page.isVisible('#extract'), '화살표로도 옮겨 가야 한다');
+    assert.equal(await page.textContent('#editCount'), '1');
   }, { prepare: (page) => page.addInitScript(FAKE_SAVE_PICKER) });
 });
 
@@ -842,15 +855,13 @@ test('저장 창이 없는 브라우저에서는 평소처럼 내려받는다', 
       () => document.querySelectorAll('#tracks .track').length === 8,
       { timeout: 30000 },
     );
-    // 저장 창이 없어도 단추는 보여야 한다.
-    assert.ok(await page.isVisible('#trim'), '내려받기로라도 할 수 있어야 합니다');
-
-    await page.click('#langChips button[data-lang="JPN"]');
+    await page.click('#modeEdit');
+    await page.uncheck('#fixTracks .fix-head:has-text("일본어") input');
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.click('#trim'),
+      page.click('#fixSave'),
     ]);
-    assert.equal(download.suggestedFilename(), 'many.subs-removed.mkv');
+    assert.equal(download.suggestedFilename(), 'many.edited.mkv');
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
 
     const saved = join(tmpdir(), `subex-trim-${Date.now()}.mkv`);
@@ -888,6 +899,7 @@ test('앞부분을 잘라내면 길이가 줄고 자막이 당겨진다', { time
       () => document.querySelectorAll('#tracks .track').length === 2,
       { timeout: 30000 },
     );
+    await page.click('#modeEdit');
     assert.ok(await page.isVisible('#fixSection'), 'MKV 인데 잘라내기 칸이 없습니다');
 
     await page.fill('#cutAt', '10');
@@ -926,6 +938,7 @@ test('시간이 아닌 것을 적으면 자르지 않고 알려 준다', { timeo
       () => document.querySelectorAll('#tracks .track').length === 2,
       { timeout: 30000 },
     );
+    await page.click('#modeEdit');
     await page.fill('#cutAt', '한참');
     await page.click('#fixSave');
     await page.waitForFunction(
@@ -961,6 +974,7 @@ test('자막이 없어도 무엇을 찾았는지 알려 주고, 잘라내기는 
     assert.match(status, /소리 1/);
 
     assert.ok(await page.isHidden('#trackSection'), '자막이 없으면 트랙 칸은 감춘다');
+    await page.click('#modeEdit');
     assert.ok(await page.isVisible('#fixSection'), '자막이 없어도 잘라내기는 쓸 수 있어야 합니다');
     await page.fill('#cutEnd', '1');
     assert.ok(!(await page.isDisabled('#fixSave')));
@@ -988,6 +1002,7 @@ test('이름과 속이 다르면 그렇다고 말해 준다', { timeout: 300000 
     assert.match(await page.textContent('#openMeta'), /속은 MP4/);
 
     // 속이 MP4 라도 잘라내기는 된다. 칸이 그대로 쓸 수 있어야 한다.
+    await page.click('#modeEdit');
     assert.ok(await page.isVisible('#fixSection'), '칸을 통째로 감추면 고장으로 보입니다');
     assert.ok(await page.isVisible('#cutAt'), 'MP4 도 자를 수 있으니 입력 칸이 있어야 합니다');
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
@@ -1024,6 +1039,7 @@ test('MP4 도 앞부분을 잘라내면 길이가 줄고 자막이 당겨진다'
       () => document.querySelectorAll('#tracks .track').length === 1,
       { timeout: 30000 },
     );
+    await page.click('#modeEdit');
     assert.ok(await page.isVisible('#cutAt'), 'MP4 인데 잘라내기 칸을 쓸 수 없습니다');
 
     await page.fill('#cutAt', '10');
@@ -1091,7 +1107,7 @@ test('연 파일의 속을 다 보여 준다 — 트랙·챕터·첨부·적힌 
     assert.deepEqual(rows[3].badges, ['영어', '청각 장애인용']);
 
     // 챕터 — 시각과 이름.
-    assert.equal(await page.textContent('#chapterSummary'), '챕터 3개');
+    assert.equal(await page.textContent('#chapterCount'), '3개 중 3개 선택');
     assert.deepEqual(
       await page.evaluate(() => [...document.querySelectorAll('#chapterList .row')]
         .map((row) => `${row.querySelector('.row-detail').textContent} ${row.querySelector('.row-title span').textContent}`)),
@@ -1139,8 +1155,6 @@ test('첨부를 누르면 그 파일이 그대로 내려온다', { timeout: 1200
     await page.setInputFiles('#file', fixture('loaded.mkv'));
     await page.waitForFunction(() => document.querySelectorAll('#attachList .row').length === 2,
       { timeout: 30000 });
-    // 첨부 칸은 접혀 있다. 사람이 하듯 펼치고 누른다.
-    await page.click('#attachSummary');
 
     const [download] = await Promise.all([
       page.waitForEvent('download'),
@@ -1184,6 +1198,18 @@ test('챕터를 글과 FFMETADATA 두 꼴로 꺼낸다', { timeout: 120000 }, as
     // 끝 시각이 비어 있으면 ffmpeg 이 그 장을 건너뛴다. 다음 장의 시작으로 메운다.
     assert.match(meta, /START=0\nEND=2000\ntitle=여는 장면/);
     assert.match(meta, /START=4500\nEND=6144\ntitle=끝맺음/);
+
+    // 한꺼번에 풀고, 하나만 골라 받는다.
+    await page.click('#chapterNone');
+    assert.equal(await page.locator('#chapterList input:checked').count(), 0);
+    assert.ok(await page.isDisabled('#chapterText'), '고른 게 없으면 받을 것도 없다');
+    await page.click('#chapterList .row:nth-child(1) .row-title');
+    assert.equal(await page.textContent('#chapterCount'), '3개 중 1개 선택');
+    const [one] = await Promise.all([page.waitForEvent('download'), page.click('#chapterMeta')]);
+    // 뒤의 장을 뺐어도 첫 장의 끝은 원래 자리(2초)다.
+    assert.match(readFileSync(await one.path(), 'utf8'), /^;FFMETADATA1\n\n\[CHAPTER\]\n.*\nSTART=0\nEND=2000\ntitle=여는 장면\n$/);
+    await page.click('#chapterAll');
+    assert.equal(await page.textContent('#chapterCount'), '3개 중 3개 선택');
   });
 });
 
@@ -1196,6 +1222,8 @@ test('속을 못 읽는 파일에서는 그 칸을 아예 열지 않는다', { t
       { timeout: 30000 });
     // .sup 은 자막만 든 파일이라 그릇이랄 것이 없다. 빈 칸을 띄우지 않는다.
     assert.equal(await page.evaluate(() => document.getElementById('insideSection').hidden), true);
+    assert.ok(await page.isHidden('#modes'), '편집할 것이 없으면 탭도 없다');
+    assert.ok(await page.isVisible('#extract'));
     assert.deepEqual(pageErrors, [], '브라우저에서 오류가 났습니다');
   });
 });
@@ -1211,16 +1239,16 @@ test('소리 트랙을 눌러서 받고, 폴더를 골라 뒀으면 거기에 �
 
   await withPage(async (page, pageErrors) => {
     await page.setInputFiles('#file', fixture('sound.mkv'));
-    await page.waitForFunction(() => document.querySelectorAll('#partList .row').length === 5,
+    await page.waitForFunction(() => document.querySelectorAll('#audioList .row').length === 5,
       { timeout: 30000 });
 
     // 넷은 단추, Opus 는 못 하는 까닭.
-    assert.equal(await page.locator('#partList .row-action').count(), 4);
-    assert.match(await page.textContent('#partList .row-why'), /Ogg/);
+    assert.equal(await page.locator('#audioList .row-action').count(), 4);
+    assert.match(await page.textContent('#audioList .row-why'), /Ogg/);
 
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.click('#partList .row:nth-child(1) .row-action'),
+      page.click('#audioList .row:nth-child(1) .row-action'),
     ]);
     // 같은 언어가 둘이어도 안 겹치게 트랙 번호까지 붙는다.
     assert.equal(download.suggestedFilename(), 'sound.ko.track1.aac');
@@ -1228,7 +1256,7 @@ test('소리 트랙을 눌러서 받고, 폴더를 골라 뒀으면 거기에 �
 
     await page.evaluate(() => document.getElementById('pickDir').click());
     await page.waitForFunction(() => document.getElementById('saveDirName').textContent === '자막모음');
-    await page.click('#partList .row:nth-child(2) .row-action');
+    await page.click('#audioList .row:nth-child(2) .row-action');
     await page.waitForFunction(() => document.getElementById('status').textContent.includes('저장했습니다'),
       { timeout: 10000 });
     const size = await page.evaluate(async () => {

@@ -1,4 +1,4 @@
-// 「고치기」 화면 — 진짜 브라우저에서 끝까지 저장해 보고 다시 읽는다.
+// 「편집」 화면 — 진짜 브라우저에서 끝까지 저장해 보고 다시 읽는다.
 //
 // 파일을 열고 누르는 틀은 browser.test.js 와 같다. 그쪽이 이미 천 줄이 넘어
 // 이 칸만 따로 떼었다.
@@ -58,6 +58,7 @@ const open = async (page, name) => {
   await page.setInputFiles('#file', fixture(name));
   await page.waitForFunction(() => document.querySelectorAll('#fixTracks .fix-track').length > 0
     && !document.getElementById('file').disabled, { timeout: 30000 });
+  await page.click('#modeEdit');
 };
 
 const it = (name, picker, body) => test(name, { timeout: 120000 }, async (t) => (
@@ -68,23 +69,22 @@ it('제목·이름·언어·챕터를 고치고 소리를 빼서 한 번에 저�
   assert.ok(await page.isDisabled('#fixSave'), '고친 것이 없으면 저장할 것도 없다');
 
   await page.fill('#fixTitle', '새 제목');
-  await page.uncheck('#fixTracks .fix-track:nth-child(2) .fix-head input');
-  const subtitle = '#fixTracks .fix-track:nth-child(3)';
+  await page.uncheck('#fixTracks [data-track="2"] .fix-head input');
+  const subtitle = '#fixTracks [data-track="3"]';
   await page.click(`${subtitle} summary`);
   await page.fill(`${subtitle} .fix-more input[type="text"]`, '고친 자막');
   await page.selectOption(`${subtitle} select`, 'ja');
   await page.check(`${subtitle} .fix-flag:nth-child(2) input`);
 
-  await page.click('#fixChapterSummary');
-  const chapter = (row, column) => `#fixChapters .fix-chapter:nth-child(${row}) input:nth-child(${column})`;
+  const chapter = (row, column) => `#fixChapters .fix-chapter:nth-child(${row}) input:nth-child(${column + 1})`;
   await page.fill(chapter(1, 2), '바꾼 이름');
-  await page.click('#fixChapters .fix-chapter:nth-child(2) button');
+  await page.uncheck('#fixChapters .fix-chapter:nth-child(2) input[type="checkbox"]');
   await page.click('#chapterAdd');
-  await page.fill(chapter(3, 1), '0:03');
-  await page.fill(chapter(3, 2), '넣은 장');
+  await page.fill(chapter(4, 1), '0:03');
+  await page.fill(chapter(4, 2), '넣은 장');
 
   assert.equal(await page.textContent('#fixCount'),
-    '제목 고치기 · 소리 1개 빼기 · 트랙 1개 정보 고치기 · 챕터 고치기');
+    '제목 고치기 · 소리 1개 빼기 · 트랙 1개 정보 고치기 · 챕터 1개 빼기 · 챕터 고치기');
   await page.click('#fixSave');
   await page.waitForFunction(() => document.getElementById('status').textContent.includes('저장했습니다'),
     { timeout: 30000 });
@@ -132,15 +132,47 @@ it('되돌리면 고친 것이 없어지고, 잘못 적은 칸은 막대가 말�
   assert.match(await page.textContent('#fixCount'), /모두 뺄 수는 없습니다/);
 });
 
+it('챕터와 트랙을 한꺼번에 고르고 푼다', true, async (page) => {
+  await open(page, 'loaded.mkv');
+  await page.click('#fixChapterNone');
+  assert.equal(await page.textContent('#fixChapterCount'), '3개 중 0개 남김');
+  assert.equal(await page.textContent('#fixCount'), '챕터 모두 빼기');
+  await page.check('#fixChapters .fix-chapter:nth-child(2) input[type="checkbox"]');
+  assert.equal(await page.textContent('#fixCount'), '챕터 2개 빼기');
+  await page.click('#fixChapterAll');
+  assert.ok(await page.isDisabled('#fixSave'), '다 되돌렸으면 바꾼 것이 없다');
+
+  // 자막 묶음만 한꺼번에. 영상과 소리는 그대로다.
+  const subtitles = '#fixTracks .fix-group:has([data-track="3"])';
+  await page.click(`${subtitles} button:text("전체 해제")`);
+  assert.equal(await page.textContent('#fixCount'), '자막 2개 빼기');
+  await page.check('#fixTracks [data-track="3"] .fix-head input');
+  assert.equal(await page.textContent(`${subtitles} .count`), '2개 중 1개 남김');
+
+  await page.click('#fixChapterNone');
+  await page.click('#fixSave');
+  await page.waitForFunction(() => document.getElementById('status').textContent.includes('저장했습니다'),
+    { timeout: 30000 });
+  const left = await page.evaluate(async () => {
+    const { readStructure } = await import('./src/structure.js');
+    const folder = await navigator.storage.getDirectory();
+    const made = await readStructure(await (await folder.getFileHandle('saved.bin')).getFile());
+    return [made.chapters.length, made.tracks.filter((one) => one.kind === 'subtitle').length];
+  });
+  assert.deepEqual(left, [0, 1]);
+  // 저장이 끝난 뒤에도 뺀 챕터의 칸은 꺼져 있어야 한다.
+  assert.ok(await page.isDisabled('#fixChapters .fix-chapter:nth-child(1) .time'));
+});
+
 it('MP4 는 길이와 트랙만 고치고, 저장 창이 없으면 내려받는다', false, async (page) => {
   await open(page, 'sound.mp4');
   // 안 되는 것은 까닭을 적어 둔다.
   assert.ok(await page.isVisible('#fixMkvOnly'));
   assert.ok(await page.isHidden('#fixTitleField'));
-  assert.ok(await page.isHidden('#fixChapterFold'));
+  assert.ok(await page.isHidden('#fixChapterPart'));
 
   const before = await page.$$eval('#fixTracks .fix-track', (rows) => rows.length);
-  await page.uncheck('#fixTracks .fix-track:nth-child(2) .fix-head input');
+  await page.uncheck('#fixTracks [data-track="2"] .fix-head input');
   await page.fill('#cutEnd', '1.5');
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#fixSave')]);
   assert.equal(download.suggestedFilename(), 'sound.edited.mp4');
@@ -166,11 +198,15 @@ for (const width of [320, 375]) {
     });
     await page.waitForFunction(() => document.querySelectorAll('#fixTracks .fix-track').length > 0
       && !document.getElementById('file').disabled, { timeout: 30000 });
-    assert.equal(await page.textContent('#fileTitle'), name, '제목 없는 파일이라야 뜻이 있는 시험이다');
+    const tabs = await page.locator('#modes').boundingBox();
+    assert.ok(tabs.y + tabs.height < 700, `추출·편집 탭이 첫 화면에 보여야 한다: ${tabs.y}`);
+    // 제목·트랙·첨부 이름도 같은 꼴로 길 수 있다.
+    await page.evaluate((long) => {
+      document.querySelectorAll('.row-title').forEach((one) => { one.hidden = false; });
+      document.querySelectorAll('.row-title > span:first-child').forEach((one) => { one.textContent = long; });
+    }, name);
     await page.evaluate(() => document.querySelectorAll('details').forEach((one) => { one.open = true; }));
-    await page.fill('#cutEnd', '1');
-
-    const seen = await page.evaluate(() => {
+    const measure = () => page.evaluate(() => {
       const edge = document.documentElement.clientWidth;
       return {
         page: document.documentElement.scrollWidth,
@@ -180,6 +216,9 @@ for (const width of [320, 375]) {
           .map((one) => one.id || one.className || one.tagName),
       };
     });
-    assert.deepEqual(seen, { page: width, out: [] });
+    assert.deepEqual(await measure(), { page: width, out: [] }, '추출');
+    await page.click('#modeEdit');
+    await page.fill('#cutEnd', '1');
+    assert.deepEqual(await measure(), { page: width, out: [] }, '편집');
   });
 }

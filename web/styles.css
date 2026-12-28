@@ -162,9 +162,10 @@ body {
  * 식구의 실행 아이콘이 '흙빛 바탕에 흰 먹붓 자국' 인 것과 같은 꼴로, 띠 하나를
  * 흙빛으로 깔고 이름을 흰색으로 얹는다. 56px 은 식구가 쓰는 TopBarHeight. */
 
+/* 띠는 붙박이가 아니다. 파일을 열면 추출·편집 탭이 그 자리에 붙는다 — 늘 보여야
+ * 할 것은 이름이 아니라 '지금 무엇을 하는 중인가' 다. */
 .topbar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 30;
   display: flex;
   align-items: center;
@@ -222,7 +223,7 @@ body {
 
 /* 상단 띠가 붙박이라, 칸으로 건너뛰면 띠 밑에 깔려 머리글이 가려진다 —
  * 실제로 '전체 선택' 단추가 띠에 먹혔다. 띠 높이만큼 비켜 세운다. */
-section { scroll-margin-top: calc(var(--topbar) + 8px); }
+section { scroll-margin-top: calc(var(--topbar) + 16px); }
 
 h2 {
   margin: 28px 0 10px;
@@ -664,6 +665,72 @@ select {
 
 input[type="text"] { font-variant-numeric: tabular-nums; }
 
+.row-title[hidden] { display: none; }
+.drop:has(.drop-open:not([hidden])) { padding-block: 14px; }
+#insideSection { margin-top: 12px; }
+
+/* --- 추출 · 편집 --------------------------------------------------------- */
+
+.modes {
+  position: sticky;
+  top: 0;
+  z-index: 24;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 14px calc(-1 * var(--margin)) 0;
+  padding: 8px var(--margin);
+  background: var(--surface);
+  border-bottom: 1px solid var(--outline-variant);
+}
+.modes[hidden] { display: none; }
+.modes button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 54px;
+  padding: 6px 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--on-surface-variant);
+}
+.modes button[aria-selected="true"] {
+  background: var(--primary-container);
+  border-color: var(--primary);
+  color: var(--on-primary-container);
+}
+.mode-name { font-size: 16px; font-weight: 650; line-height: 1.35; }
+.mode-note { font-size: 12px; line-height: 1.35; }
+.mode-count {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+}
+.mode-count[hidden] { display: none; }
+
+/* 제목 줄: 이름, 몇 개 골랐나, 전체 선택·해제. 어느 목록이든 같은 자리에 둔다. */
+.head-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 24px 0 10px;
+}
+.head-row h2, .head-row h3 { margin: 0; flex: 1; white-space: nowrap; }
+.head-row .count { font-size: 13px; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
+.head-row button { padding: 0 11px; font-size: 14px; }
+.fix-group .head-row { margin: 16px 0 8px; }
+.toolbar.after { margin: 10px 0 0; }
+
+.row-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.row-pick input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--primary); }
+
 /* --- 고치기 ------------------------------------------------------------- */
 
 .field input, .field select { width: 100%; min-width: 0; }
@@ -701,7 +768,11 @@ input[type="text"] { font-variant-numeric: tabular-nums; }
 .fix-head .row-title, .fix-head .row-detail { display: block; overflow-wrap: anywhere; }
 /* 뺀 트랙은 흐리게만 하지 않고 줄도 긋는다 — 흐림만으로는 '못 고른다' 로 읽힌다. */
 .fix-track.gone .tile, .fix-track.gone .row-main { opacity: 0.5; }
-.fix-track.gone .row-title { text-decoration: line-through; }
+.fix-track.gone .row-title, .fix-chapter.gone input[type="text"] { text-decoration: line-through; }
+.fix-chapter.gone input[type="text"] { opacity: 0.5; }
+.gone-mark { display: none; }
+.fix-track.gone .gone-mark { display: inline-block; }
+#fixTitle { width: 100%; }
 
 .fix-more { border-top: 1px solid var(--outline-variant); }
 .fix-more > summary {
@@ -722,11 +793,10 @@ input[type="text"] { font-variant-numeric: tabular-nums; }
 
 .fix-chapter { min-width: 0; display: flex; gap: 6px; align-items: center; }
 .fix-chapter input { flex: 1; min-width: 0; }
+.fix-chapter input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 0 6px 0 4px; accent-color: var(--primary); }
 .fix-chapter input.time { flex: 0 0 104px; }
-#fixChapters + .toolbar { margin: 10px 0 0; }
 #chapterEdit { min-width: 0; }
 #chapterEdit .hint { margin: 0 0 10px; }
-#fixTracks { margin-top: 10px; }
 
 /* 고칠 것이 여럿이면 글이 길다. 좁은 화면에서는 글을 단추 윗줄로 올린다. */
 @media (max-width: 599px) {
@@ -753,7 +823,7 @@ input[type="text"] { font-variant-numeric: tabular-nums; }
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin: 0 0 10px;
+  margin: 16px 0 0;
   font-size: 14px;
   color: var(--on-surface-variant);
 }

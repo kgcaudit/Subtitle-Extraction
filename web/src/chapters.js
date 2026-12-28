@@ -58,6 +58,19 @@ export function chaptersAsFfmetadata(chapters, durationMs = null) {
   return lines.join('\n') + '\n';
 }
 
+/**
+ * 고른 장만. `picked` 는 몇째 장인지의 모음.
+ *
+ * 끝 시각은 **고르기 전에** 채운다. 뒤엣장을 빼고 나서 채우면 앞 장이 빠진 장의
+ * 자리까지 늘어난다.
+ */
+export function pickChapters(chapters, picked) {
+  return chapters
+    .map((chapter, index) => ({ ...chapter, endMs: chapter.endMs ?? chapters[index + 1]?.startMs ?? null,
+      title: chapter.title || `${index + 1}번째 장` }))
+    .filter((_, index) => picked.has(index));
+}
+
 function escapeMeta(text) {
   return text.replace(/([=;#\\\n])/g, '\\$1');
 }
