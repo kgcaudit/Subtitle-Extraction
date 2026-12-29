@@ -299,6 +299,22 @@ button {
   transition: background 0.12s, border-color 0.12s;
 }
 
+/* 파일 받는 링크도 단추로 보인다. */
+a.button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: var(--container-lowest);
+  color: var(--on-surface);
+  font-size: 15px;
+  text-decoration: none;
+}
+a.button:hover { background: var(--container-high); }
+
 button:hover:not(:disabled) { background: var(--container-high); }
 button:active:not(:disabled) { background: var(--container-highest); }
 button:disabled { opacity: 0.45; cursor: default; }
@@ -401,12 +417,13 @@ button.danger:hover:not(:disabled) { background: var(--error-container); }
 }
 
 /* 자막 트랙 줄. 고르는 것이라 통째로 누를 수 있어야 한다. */
-.tracks, .results { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+/* minmax(0, 1fr) 이라야 한다. 그냥 grid 면 칸이 속 내용만큼 넓어져, 미리보기의 긴
+ * 대사나 띄어쓰기 없는 파일 이름이 카드를 화면 밖까지 밀어낸다(아이폰에서 겪었다). */
+.tracks, .results { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 
+.track { display: flex; align-items: flex-start; gap: 12px; }
 .track, .result {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--outline-variant);
   border-radius: var(--r-sm);
@@ -418,15 +435,16 @@ button.danger:hover:not(:disabled) { background: var(--error-container); }
 .track:has(input:checked) { border-color: var(--primary); background: var(--primary-container); }
 .result:has(input:checked) { border-color: var(--primary); background: var(--primary-container); }
 
+.result input[type="checkbox"] { margin: 0; }
+.track input[type="checkbox"] { margin: 12px 0 0; }
 .track input[type="checkbox"], .result input[type="checkbox"] {
   width: 20px;
   height: 20px;
-  margin: 12px 0 0;
   flex: none;
   accent-color: var(--primary);
 }
 
-.track-main, .result-body { flex: 1; min-width: 0; }
+.track-main, .result-label { flex: 1; min-width: 0; }
 
 .track-title, .result-name {
   display: flex;
@@ -443,7 +461,7 @@ button.danger:hover:not(:disabled) { background: var(--error-container); }
   color: var(--on-surface);
 }
 
-.track-note, .result-meta {
+.track-note, .result-count {
   margin-top: 2px;
   font-size: 13px;
   color: var(--on-surface-variant);
@@ -527,6 +545,14 @@ button.danger:hover:not(:disabled) { background: var(--error-container); }
 
 .status.failed { color: var(--failed); font-weight: 600; }
 .status.done { color: var(--done); }
+/* DVD 자막처럼 짝 파일을 더 골라야 할 때. 할 일이 남았으니 눈에 띄어야 한다. */
+.status.waiting {
+  padding: 10px 12px;
+  border: 1px solid var(--primary);
+  border-radius: var(--r-sm);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
 
 .bar, .actionbar-bar {
   height: 6px;
@@ -828,20 +854,26 @@ input[type="text"] { font-variant-numeric: tabular-nums; }
   color: var(--on-surface-variant);
 }
 
-.results a { color: var(--primary); }
+/* 결과 한 장: 위 줄에 체크·이름·받기, 아래에 미리보기. */
+.result-head { display: flex; align-items: center; gap: 12px; }
 
 .preview {
-  margin: 6px 0 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 10px 0 0;
   padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
   border-radius: var(--r-xs);
   background: var(--container);
   font-size: 13px;
   line-height: 1.5;
-  color: var(--on-surface-variant);
-  white-space: pre-wrap;
-  max-height: 7.5em;
-  overflow: hidden;
+  color: var(--on-surface);
 }
+/* 숫자 폭을 고르게 — 시각이 들쭉날쭉해 보이지 않는다. */
+.preview .at { color: var(--on-surface-variant); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.preview .line { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 
 /* --- 빈 자리 ------------------------------------------------------------ */
 

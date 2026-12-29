@@ -524,6 +524,10 @@ function renderTracks() {
 
     main.append(note);
     item.append(checkbox, kindTile, main);
+    // 줄 어디를 눌러도 골라진다. 폰에서 20px 네모만 맞혀 누르기는 어렵다.
+    item.addEventListener('click', (event) => {
+      if (event.target !== checkbox) checkbox.click();
+    });
     ui.tracks.append(item);
   }
   ui.trackSection.hidden = state.tracks.length === 0;
@@ -646,6 +650,7 @@ function addResult(fileName, cues) {
   pick.addEventListener('change', updateResultCount);
 
   const label = document.createElement('div');
+  label.className = 'result-label';
   const name = document.createElement('div');
   name.className = 'result-name';
   name.textContent = fileName;

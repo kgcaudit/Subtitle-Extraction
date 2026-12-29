@@ -189,6 +189,17 @@ it('MP4 는 길이와 트랙만 고치고, 저장 창이 없으면 내려받는�
 
 // 제목이 없는 배포본은 점으로만 이어진 긴 파일 이름이 제목 자리에 들어간다. 줄 바꿀
 // 자리가 없어 화면 밖으로 밀고 나갔고, 아이폰이 페이지를 통째로 줄여 버렸다.
+const overflow = (page) => page.evaluate(() => {
+  const edge = document.documentElement.clientWidth;
+  return {
+    page: document.documentElement.scrollWidth,
+    // 접는 칸은 넘친 것을 잘라 감추므로 페이지 폭만 보아서는 모른다.
+    out: [...document.querySelectorAll('body *')]
+      .filter((one) => one.getBoundingClientRect().right > edge + 1)
+      .map((one) => one.id || one.className || one.tagName),
+  };
+});
+
 for (const width of [320, 375]) {
   it(`이름이 긴 파일도 폰 화면(${width}) 밖으로 안 넘친다`, false, async (page) => {
     await page.setViewportSize({ width, height: 700 });
@@ -206,19 +217,46 @@ for (const width of [320, 375]) {
       document.querySelectorAll('.row-title > span:first-child').forEach((one) => { one.textContent = long; });
     }, name);
     await page.evaluate(() => document.querySelectorAll('details').forEach((one) => { one.open = true; }));
-    const measure = () => page.evaluate(() => {
-      const edge = document.documentElement.clientWidth;
-      return {
-        page: document.documentElement.scrollWidth,
-        // 접는 칸은 넘친 것을 잘라 감추므로 페이지 폭만 보아서는 모른다.
-        out: [...document.querySelectorAll('body *')]
-          .filter((one) => one.getBoundingClientRect().right > edge + 1)
-          .map((one) => one.id || one.className || one.tagName),
-      };
-    });
-    assert.deepEqual(await measure(), { page: width, out: [] }, '추출');
+    assert.deepEqual(await overflow(page), { page: width, out: [] }, '추출');
     await page.click('#modeEdit');
     await page.fill('#cutEnd', '1');
-    assert.deepEqual(await measure(), { page: width, out: [] }, '편집');
+    assert.deepEqual(await overflow(page), { page: width, out: [] }, '편집');
+  });
+
+  // 추출하고 난 뒤의 화면은 재지 않았더니, 결과 카드가 대사 길이만큼 벌어져 페이지가
+  // 화면 밖으로 나간 채로 올라갔다(아이폰에서 드러났다).
+  it(`추출한 뒤에도 폰 화면(${width}) 밖으로 안 넘친다`, false, async (page) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.setInputFiles('#file', {
+      name: 'A.Talent.for.Something.2026.1080p.WEBRip.x265.10bit.AAC5.1.mkv',
+      mimeType: 'video/x-matroska', buffer: readFileSync(fixture('many.mkv')),
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#tracks .track').length === 8
+      && !document.getElementById('file').disabled, { timeout: 30000 });
+    // 네모가 아니라 줄을 눌러도 골라지고, 다시 누르면 풀린다.
+    const picked = () => page.locator('#tracks input:checked').count();
+    const before = await picked();
+    await page.click('#tracks .track:nth-child(1) .track-title');
+    assert.equal(Math.abs(await picked() - before), 1);
+    await page.click('#tracks .track:nth-child(1) .track-title');
+    assert.equal(await picked(), before);
+    await page.click('#selectAll');
+    await page.click('#extract');
+    await page.waitForFunction(() => document.querySelectorAll('#results .result').length === 8, { timeout: 60000 });
+    await page.evaluate(() => {
+      document.querySelectorAll('#results .line').forEach((one, index) => {
+        one.textContent = index % 2 ? 'Longwordwithoutanyspace'.repeat(6)
+          : 'A young man rushes through the crowd, looking back over his shoulder again and again.';
+      });
+    });
+    assert.deepEqual(await overflow(page), { page: width, out: [] });
+
+    // 시각과 대사는 나란한 두 칸이고, 받기는 이름과 같은 줄에 있다.
+    const card = await page.evaluate(() => {
+      const box = (selector) => document.querySelector(`#results .result:first-child ${selector}`).getBoundingClientRect();
+      const [at, line, head, preview] = ['.at', '.line', '.result-head', '.preview'].map(box);
+      return { beside: line.left >= at.right && Math.abs(line.top - at.top) < 2, below: preview.top >= head.bottom };
+    });
+    assert.deepEqual(card, { beside: true, below: true });
   });
 }
