@@ -284,9 +284,14 @@ async function showInside(file) {
   }
   state.structure = structure;
 
-  // 파일 이름은 바로 위 칸에 있다. 제목이 없다고 같은 이름을 두 번 적지 않는다.
-  ui.fileTitle.textContent = structure.title || '';
-  ui.fileTitle.parentElement.hidden = !structure.title;
+  // 파일 이름은 바로 위 칸에 있다. 제목이 없거나 파일 이름과 같으면 두 번 적지 않는다 —
+  // 배포본은 제목 칸에 파일 이름을 그대로 넣어 두는 일이 흔하고, 이름이 길면 폰에서
+  // 정작 누를 것이 첫 화면 밖으로 밀린다.
+  const plain = (text) => text.toLowerCase().replace(/[\s._-]+/g, ' ').trim();
+  const title = structure.title || '';
+  const same = [file.name, baseName(file.name)].some((name) => plain(name) === plain(title));
+  ui.fileTitle.textContent = same ? '' : title;
+  ui.fileTitle.parentElement.hidden = same || !title;
   ui.fileFacts.textContent = parts.fileSummary(structure);
   ui.fileParts.textContent = parts.partsSummary(structure);
 

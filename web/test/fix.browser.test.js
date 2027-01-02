@@ -164,6 +164,20 @@ it('챕터와 트랙을 한꺼번에 고르고 푼다', true, async (page) => {
   assert.ok(await page.isDisabled('#fixChapters .fix-chapter:nth-child(1) .time'));
 });
 
+it('제목이 파일 이름과 같으면 두 번 적지 않는다', false, async (page) => {
+  const load = async (name) => {
+    await page.setInputFiles('#file', { name, mimeType: 'video/x-matroska', buffer: readFileSync(fixture('loaded.mkv')) });
+    await page.waitForFunction((want) => document.getElementById('openName').textContent === want
+      && !document.getElementById('file').disabled, name, { timeout: 30000 });
+  };
+  await load('속이.꽉.찬.시험본.mkv');
+  assert.ok(await page.isHidden('#fileTitle'));
+  assert.ok(await page.isVisible('#fileFacts'));
+  await load('다른 이름.mkv');
+  assert.equal(await page.textContent('#fileTitle'), '속이 꽉 찬 시험본');
+  assert.ok(await page.isVisible('#fileTitle'));
+});
+
 it('MP4 는 길이와 트랙만 고치고, 저장 창이 없으면 내려받는다', false, async (page) => {
   await open(page, 'sound.mp4');
   // 안 되는 것은 까닭을 적어 둔다.
