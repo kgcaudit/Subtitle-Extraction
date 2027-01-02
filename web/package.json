@@ -11,6 +11,10 @@
     "verify": "node tools/verify.js"
   },
   "devDependencies": {
+    "@mediabunny/aac-encoder": "1.66.8",
+    "@mediabunny/ac3": "1.66.8",
+    "@mediabunny/dts": "1.66.8",
+    "mediabunny": "1.66.8",
     "playwright": "^1.63.0",
     "tesseract.js": "^7.0.0"
   }

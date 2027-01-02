@@ -32,8 +32,6 @@
 // 넣은 다음 그 덩이를 Blob 으로 만들어 넘긴다. Blob 으로 만드는 순간 브라우저가
 // 제 저장소(디스크)로 넘기므로 들고 있던 배열은 놓아 버릴 수 있다. 200MB 트랙도
 // 조각 50개 남짓이고 메모리는 덩이 하나 크기로 평평하다.
-//
-// 저장할 폴더를 골라 둔 경우에는 아예 그 덩이를 바로 디스크로 흘려보낸다.
 
 import { SliceReader, readAscii, u32 } from './reader.js';
 import { readElementHeader, readUint, readVint } from './mkv.js';
@@ -552,12 +550,15 @@ export async function planAudio(file, structure, trackId, onProgress) {
     plan.bytes += plan.lead.length;
   } else if (format.wrap === 'wav') {
     if (!track.audio?.bitDepth) throw new Error('PCM 의 비트 수가 파일에 적혀 있지 않습니다.');
-    plan.lead = wavHeader({
+    // 나눠 받을 때 조각마다 머리말을 새로 지어야 해서 재료를 남겨 둔다.
+    plan.wav = {
       sampleRate: Math.round(track.audio.sampleRate),
       channels: track.audio.channels,
       bitDepth: track.audio.bitDepth,
       float: Boolean(format.float),
-    }, plan.bytes);
+    };
+    // 길이가 4GB 를 넘어도 나누면 받을 수 있다. 그때는 머리말 크기만 잡아 둔다.
+    plan.lead = plan.bytes + 36 > 0xffffffff ? new Uint8Array(44) : wavHeader(plan.wav, plan.bytes);
     plan.bytes += plan.lead.length;
   }
 
@@ -610,7 +611,7 @@ async function mp4AudioSpans(file, track) {
  * 계획대로 조각을 묶어 덩이째 넘긴다.
  *
  * 덩이 하나가 `OUTPUT_CHUNK` 를 넘으면 `emit` 을 부르고 비운다. 부르는 쪽은
- * 그것을 디스크로 흘려보내거나 Blob 으로 굳혀 쌓는다.
+ * 그것을 Blob 으로 굳혀 쌓는다.
  */
 async function pour(file, plan, emit, { onProgress, shouldStop } = {}) {
   const reader = new SliceReader(file, OUTPUT_CHUNK);
@@ -662,9 +663,4 @@ export async function audioBlob(file, plan, options) {
   const pieces = [];
   await pour(file, plan, (chunk) => { pieces.push(new Blob([chunk])); }, options);
   return new Blob(pieces, { type: plan.mime });
-}
-
-/** 골라 둔 폴더가 있으면 디스크로 바로 흘려보낸다. 닫는 것은 부른 쪽이 한다. */
-export async function writeAudio(file, plan, writable, options) {
-  await pour(file, plan, (chunk) => writable.write(chunk), options);
 }

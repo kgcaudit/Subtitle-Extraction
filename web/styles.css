@@ -757,6 +757,43 @@ input[type="text"] { font-variant-numeric: tabular-nums; }
 .row-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .row-pick input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--primary); }
 
+/* --- 소리 받기 칸 --------------------------------------------------------- */
+
+.row.open { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.audio-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: -7px;                 /* 윗줄과 한 덩이로 보이게 */
+  padding: 14px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+  background: var(--container-low);
+}
+.audio-panel[hidden] { display: none; }
+.pick-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: var(--container-lowest);
+  cursor: pointer;
+}
+.pick:has(input:checked) { border-color: var(--primary); background: var(--primary-container); color: var(--on-primary-container); }
+.pick.off { opacity: 0.55; cursor: default; }
+.pick input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--primary); }
+.pick-main { flex: 1; min-width: 0; display: grid; }
+.pick-note { font-size: 13px; line-height: 1.4; }
+.pick-size { flex: none; font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.audio-summary { margin: 0; font-size: 14px; color: var(--on-surface-variant); }
+.audio-summary:empty { display: none; }
+.audio-summary.failed { color: var(--failed); font-weight: 600; }
+.audio-made:empty { display: none; }
+
 /* --- 고치기 ------------------------------------------------------------- */
 
 .field input, .field select { width: 100%; min-width: 0; }

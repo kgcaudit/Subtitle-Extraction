@@ -2,7 +2,7 @@ name: 웹판 배포 (GitHub Pages)
 
 # web/ 폴더를 정적 사이트로 올린다. 서버에서 도는 프로그램은 없다.
 #
-# 문자 인식 엔진(tesseract.js)과 한국어·영어 언어 자료는 저장소에 담아 두지 않고
+# 문자 인식 엔진(tesseract.js)·소리 변환기(mediabunny)와 한국어·영어 언어 자료는 저장소에 담아 두지 않고
 # 배포할 때마다 받아서 함께 올린다. 그래야 저장소는 가볍고, 올라간 사이트는
 # 바깥 배포망에 기대지 않고 혼자 돌아간다.
 
@@ -31,10 +31,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: 문자 인식 엔진 준비
+      - name: 문자 인식 엔진·소리 변환기 준비
         working-directory: web
         # --ignore-scripts: playwright 가 브라우저(수백 MB)를 받으려 하는 것을 막는다.
-        # 여기서는 vendor 를 만드는 데 tesseract.js 파일만 있으면 된다.
+        # 여기서는 vendor 를 만드는 데 쓸 파일만 있으면 된다.
         run: |
           npm ci --ignore-scripts
           npm run vendor

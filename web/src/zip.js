@@ -27,9 +27,10 @@ function crc32Table() {
   return crcTable;
 }
 
-export function crc32(bytes) {
+/** `before` 를 주면 이어서 센다 — 큰 파일을 나눠 읽을 때 쓴다. */
+export function crc32(bytes, before = 0) {
   const table = crc32Table();
-  let crc = 0xffffffff;
+  let crc = (before ^ 0xffffffff) >>> 0;
   for (const byte of bytes) crc = table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -48,7 +49,7 @@ export function dosTimestamp(when) {
 }
 
 /**
- * @param entries [{ name, text }] - 담을 파일들
+ * @param entries [{ name, text }] - 담을 파일들. 글 대신 `{ name, blob, sum }` 도 된다
  * @returns Blob - zip 한 덩이
  */
 export function makeZip(entries, when = new Date()) {
@@ -62,8 +63,11 @@ export function makeZip(entries, when = new Date()) {
     // 이름이 비면 푸는 쪽에서 파일이 사라진 것처럼 보인다. 여기서 바로 알린다.
     if (!entry.name) throw new Error('zip 에 넣을 파일 이름이 없습니다');
     const name = encoder.encode(entry.name);
-    const body = entry.text instanceof Uint8Array ? entry.text : encoder.encode(entry.text);
-    const sum = crc32(body);
+    const body = entry.blob ?? (entry.text instanceof Uint8Array ? entry.text : encoder.encode(entry.text));
+    const size = entry.blob ? body.size : body.length;
+    const sum = entry.blob ? entry.sum : crc32(body);
+    // 옛 zip 은 크기 칸이 32비트다. 넘치면 조용히 깨지므로 미리 막는다.
+    if (offset + size > 0xfff00000) throw new Error('zip 하나에 4GB 를 넘게 담을 수 없습니다. 하나씩 받아 주세요');
 
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, LOCAL_HEADER, true);
@@ -73,8 +77,8 @@ export function makeZip(entries, when = new Date()) {
     local.setUint16(10, time, true);
     local.setUint16(12, date, true);
     local.setUint32(14, sum, true);
-    local.setUint32(18, body.length, true);
-    local.setUint32(22, body.length, true);
+    local.setUint32(18, size, true);
+    local.setUint32(22, size, true);
     local.setUint16(26, name.length, true);
     local.setUint16(28, 0, true);
     parts.push(new Uint8Array(local.buffer), name, body);
@@ -88,13 +92,13 @@ export function makeZip(entries, when = new Date()) {
     entryHeader.setUint16(12, time, true);
     entryHeader.setUint16(14, date, true);
     entryHeader.setUint32(16, sum, true);
-    entryHeader.setUint32(20, body.length, true);
-    entryHeader.setUint32(24, body.length, true);
+    entryHeader.setUint32(20, size, true);
+    entryHeader.setUint32(24, size, true);
     entryHeader.setUint16(28, name.length, true);
     entryHeader.setUint32(42, offset, true);
     central.push(new Uint8Array(entryHeader.buffer), name);
 
-    offset += 30 + name.length + body.length;
+    offset += 30 + name.length + size;
   }
 
   const centralSize = central.reduce((total, part) => total + part.length, 0);
@@ -106,4 +110,20 @@ export function makeZip(entries, when = new Date()) {
   end.setUint32(16, offset, true);
 
   return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+
+/**
+ * 큰 파일들을 묶는다. 알맹이를 메모리에 올리지 않고 Blob 째로 담는다 — zip 이
+ * 요구하는 검사값(CRC)만 조금씩 읽어 가며 센다.
+ */
+export async function zipBlobs(files) {
+  const entries = [];
+  for (const { name, blob } of files) {
+    let sum = 0;
+    for (let at = 0; at < blob.size; at += 4 << 20) {
+      sum = crc32(new Uint8Array(await blob.slice(at, at + (4 << 20)).arrayBuffer()), sum);
+    }
+    entries.push({ name, blob, sum });
+  }
+  return makeZip(entries);
 }

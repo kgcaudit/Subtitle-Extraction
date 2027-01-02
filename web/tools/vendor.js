@@ -1,4 +1,4 @@
-// 문자 인식 엔진을 web/vendor/ 로 복사한다.
+// 문자 인식 엔진과 소리 변환기를 web/vendor/ 로 복사한다.
 //
 // 이렇게 해 두면 바깥 인터넷이 막힌 사내망에서도 그대로 돌아간다.
 //   npm install && npm run vendor
@@ -41,6 +41,16 @@ async function main() {
     if (name.endsWith('.js') || name.endsWith('.wasm')) {
       copyFileSync(join(coreDir, name), join(VENDOR, name));
     }
+  }
+
+  // 소리 변환. 이름을 .js 로 바꾼다 — .cjs 는 서버가 스크립트로 안 쳐 줘서 막힌다.
+  for (const [from, to] of [
+    ['mediabunny/dist/bundles/mediabunny.min.cjs', 'mediabunny.js'],
+    ['@mediabunny/ac3/dist/bundles/mediabunny-ac3.min.js', 'mediabunny-ac3.js'],
+    ['@mediabunny/dts/dist/bundles/mediabunny-dts.min.js', 'mediabunny-dts.js'],
+    ['@mediabunny/aac-encoder/dist/bundles/mediabunny-aac-encoder.min.js', 'mediabunny-aac-encoder.js'],
+  ]) {
+    copyFileSync(join(MODULES, from), join(VENDOR, to));
   }
 
   for (const language of LANGUAGES) {

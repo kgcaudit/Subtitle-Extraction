@@ -1242,22 +1242,30 @@ test('소리 트랙을 눌러서 받고, 폴더를 골라 뒀으면 거기에 �
     await page.waitForFunction(() => document.querySelectorAll('#audioList .row').length === 5,
       { timeout: 30000 });
 
-    // 넷은 단추, Opus 는 못 하는 까닭.
-    assert.equal(await page.locator('#audioList .row-action').count(), 4);
-    assert.match(await page.textContent('#audioList .row-why'), /Ogg/);
+    // Opus 는 그대로는 못 꺼내도 변환은 되므로 단추가 있다.
+    assert.equal(await page.locator('#audioList .row-action').count(), 5);
 
+    await page.click('#audioList .row:nth-child(1) .row-action');
+    const panel = page.locator('#audioList .audio-panel');
+    await panel.locator('input[value="original"]').check();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.click('#audioList .row:nth-child(1) .row-action'),
+      panel.locator('button.primary').click(),
     ]);
     // 같은 언어가 둘이어도 안 겹치게 트랙 번호까지 붙는다.
     assert.equal(download.suggestedFilename(), 'sound.ko.track1.aac');
     assert.equal(readFileSync(await download.path()).length, 33062);
+    // 다시 누르면 접힌다.
+    await page.click('#audioList .row:nth-child(1) .row-action');
+    assert.ok(await panel.isHidden());
 
     await page.evaluate(() => document.getElementById('pickDir').click());
     await page.waitForFunction(() => document.getElementById('saveDirName').textContent === '자막모음');
-    await page.click('#audioList .row:nth-child(2) .row-action');
-    await page.waitForFunction(() => document.getElementById('status').textContent.includes('저장했습니다'),
+    await page.click('#audioList > .row:nth-child(3) .row-action');
+    const second = page.locator('#audioList .audio-panel').nth(1);
+    await second.locator('input[value="original"]').check();
+    await second.locator('button.primary').click();
+    await page.waitForFunction(() => document.querySelectorAll('.audio-summary')[1].textContent.includes('저장했습니다'),
       { timeout: 10000 });
     const size = await page.evaluate(async () => {
       const root = await navigator.storage.getDirectory();

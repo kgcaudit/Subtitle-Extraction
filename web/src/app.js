@@ -25,7 +25,7 @@ import { defaultIsMeaningful, languageName, trackBadges, trackHeadline } from '.
 import * as parts from './parts.js';
 import { attachmentBlob, readStructure } from './structure.js';
 import { chaptersAsFfmetadata, chaptersAsText, pickChapters } from './chapters.js';
-import { audioBlob, audioSupport, planAudio, writeAudio } from './audio.js';
+import { AudioPanel, audioOffer } from './audioPanel.js';
 import {
   canPickFolder, loadFolder, rememberFolder, forgetFolder,
   pickFolder, ensureWritable, writeFiles,
@@ -171,6 +171,8 @@ const state = {
   mode: 'extract',
   // 추출할 챕터(몇째 장인지). 처음에는 다 고른다.
   chapterPicks: new Set(),
+  // 펼쳐 본 소리 칸(트랙 번호 → AudioPanel).
+  audioPanels: new Map(),
   saving: false,
 };
 
@@ -267,6 +269,9 @@ function fileSize(bytes) {
  */
 async function showInside(file) {
   state.structure = null;
+  // 앞 파일에서 하던 변환은 멈춘다.
+  for (const panel of state.audioPanels.values()) panel.dispose();
+  state.audioPanels.clear();
   for (const part of [ui.insideSection, ui.audioSection, ui.chapterSection, ui.attachSection]) part.hidden = true;
   if (!file) return;
 
@@ -298,7 +303,7 @@ async function showInside(file) {
   const sounds = structure.tracks.filter((track) => track.kind === 'audio');
   ui.audioSection.hidden = sounds.length === 0;
   parts.renderTracks(sounds, ui.audioList, (track) => {
-    const support = audioSupport(track);
+    const support = audioOffer(track);
     if (!support.ok) {
       const note = document.createElement('span');
       note.className = 'row-why';
@@ -309,7 +314,8 @@ async function showInside(file) {
     button.type = 'button';
     button.className = 'row-action';
     button.textContent = '소리 받기';
-    button.addEventListener('click', () => downloadAudio(file, structure, track, button));
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => toggleAudioPanel(file, structure, track, button));
     return button;
   });
 
@@ -356,48 +362,42 @@ function showCover(file, attachments) {
   ui.fileCover.src = url;
 }
 
-/**
- * 소리 트랙 하나를 파일로 받는다.
- *
- * 폴더를 골라 뒀으면 디스크로 바로 흘려보낸다 — 두 시간짜리 영화의 소리도
- * 메모리에 통째로 올리지 않는다. 안 골랐으면 Blob 으로 받는다.
- */
-async function downloadAudio(file, structure, track, button) {
-  // 폴더 허락 창은 사용자가 누른 직후에만 뜬다. 다른 일보다 먼저 묻는다.
-  const folder = state.saveDir && (await ensureWritable(state.saveDir)) ? state.saveDir : null;
-  const was = button.textContent;
-  button.disabled = true;
-  const show = (done, total) => {
-    button.textContent = total ? `${Math.min(99, Math.floor((done / total) * 100))}%` : '읽는 중…';
-  };
-
-  let writable = null;
-  try {
-    button.textContent = '찾는 중…';
-    const plan = await planAudio(file, structure, track.id, show);
-    // 같은 언어의 소리가 둘인 파일이 흔하다(본편·해설). 트랙 번호까지 붙여야
-    // 폴더에 저장할 때 앞서 받은 것을 덮어쓰지 않는다.
-    const name = [baseName(file.name), track.language, `track${track.id}`, plan.ext]
-      .filter(Boolean).join('.');
-
-    if (folder) {
-      const handle = await folder.getFileHandle(name, { create: true });
-      writable = await handle.createWritable();
-      await writeAudio(file, plan, writable, { onProgress: show });
-      await writable.close();
-      writable = null;
-      say(`'${folder.name}' 폴더에 ${name} 을(를) 저장했습니다.`);
-    } else {
-      saveBlob(await audioBlob(file, plan, { onProgress: show }), name);
-      say(`'${name}' 내려받기를 시작했습니다.`);
-    }
-  } catch (error) {
-    await writable?.abort?.().catch(() => {});
-    say(`소리를 꺼내지 못했습니다: ${error.message}`, true);
-  } finally {
-    button.disabled = false;
-    button.textContent = was;
+/** 소리 칸에서 만든 것을 저장한다. 폴더를 골라 뒀으면 거기에 쓰고 그 이름을 돌려준다. */
+async function saveSounds(files, { auto = false, folderOnly = false } = {}) {
+  if (state.saveDir && (await ensureWritable(state.saveDir).catch(() => false))) {
+    await writeFiles(state.saveDir, files.map(({ name, blob }) => ({ name, text: blob })));
+    if (!auto) say(`'${state.saveDir.name}' 폴더에 저장했습니다.`);
+    return state.saveDir.name;
   }
+  // 여럿을 한꺼번에 내려받게 하면 브라우저가 막는다. 목록에서 골라 받게 둔다.
+  if (folderOnly || (auto && files.length > 1)) return null;
+  for (const { name, blob } of files) saveBlob(blob, name);
+  return null;
+}
+
+/** 「소리 받기」 를 누르면 그 줄 아래에 고르는 칸을 편다. 다시 누르면 접는다. */
+function toggleAudioPanel(file, structure, track, button) {
+  const row = button.closest('.row');
+  let panel = state.audioPanels.get(track.id);
+  if (!panel) {
+    panel = new AudioPanel({
+      file,
+      structure,
+      track,
+      // 같은 언어의 소리가 둘인 파일이 흔하다(본편·해설). 트랙 번호까지 붙여야
+      // 폴더에 저장할 때 앞서 받은 것을 덮어쓰지 않는다.
+      name: [baseName(file.name), track.language, `track${track.id}`].filter(Boolean).join('.'),
+      save: saveSounds,
+      ready: async () => { if (state.saveDir) await ensureWritable(state.saveDir).catch(() => false); },
+      say,
+    });
+    state.audioPanels.set(track.id, panel);
+    panel.node.hidden = true;
+    row.after(panel.node);
+  }
+  panel.node.hidden = !panel.node.hidden;
+  row.classList.toggle('open', !panel.node.hidden);
+  button.setAttribute('aria-expanded', String(!panel.node.hidden));
 }
 
 /** 연 파일의 이름에서 확장자를 뗀다 — 꺼낸 것에 같은 이름을 붙이려고. */
